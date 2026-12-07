@@ -194,10 +194,24 @@ export async function rawAssigned(req: NextRequest) {
   return body;
 }
 
-export async function assignedThenParsed(req: NextRequest) {
+export async function assignedThenParsedInline(req: NextRequest) {
   const Body = z.object({ submissionId: z.string().uuid() }).strict();
   // ok: christex.scs.rule6.raw-json-unparsed
   return Body.safeParse(await req.json());
+}
+
+export async function assignedThenParsed(req: NextRequest) {
+  const Body = z.object({ submissionId: z.string().uuid() }).strict();
+  // ok: christex.scs.rule6.raw-json-unparsed
+  const body = await req.json();
+  return Body.safeParse(body);
+}
+
+export async function assignedThenParse(req: NextRequest) {
+  const Body = z.object({ submissionId: z.string().uuid() }).strict();
+  // ok: christex.scs.rule6.raw-json-unparsed
+  const body = await req.json();
+  return Body.parse(body);
 }
 
 export async function rawQuery(req: NextRequest) {
@@ -206,10 +220,17 @@ export async function rawQuery(req: NextRequest) {
   return id;
 }
 
-export async function parsedQuery(req: NextRequest) {
+export async function parsedQueryInline(req: NextRequest) {
   const Query = z.object({ id: z.string().uuid() }).strict();
   // ok: christex.scs.rule6.raw-search-params
   return Query.safeParse({ id: req.nextUrl.searchParams.get("id") });
+}
+
+export async function assignedThenParsedQuery(req: NextRequest) {
+  const Query = z.object({ id: z.string().uuid() }).strict();
+  // ok: christex.scs.rule6.raw-search-params
+  const id = req.nextUrl.searchParams.get("id");
+  return Query.safeParse({ id });
 }
 
 // Stubs so the fixtures type-check in a vacuum.

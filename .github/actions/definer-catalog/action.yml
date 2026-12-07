@@ -8,7 +8,9 @@ inputs:
     required: false
     default: ""
   migrate-command:
-    description: Optional shell command that applies migrations (uses DATABASE_URL)
+    description: >-
+      Optional shell command that applies migrations (uses DATABASE_URL).
+      Trusted workflow input only — never interpolate the PR title or body.
     required: false
     default: ""
   database-url:

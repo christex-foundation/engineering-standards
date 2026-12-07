@@ -17,6 +17,15 @@ CI" rows, with one exception called out in the mapping below (Rule 3 header
 baseline e2e, which needs the app running). `semgrep.yml` holds the custom
 rules. Prove them with `./scripts/test-semgrep.sh` (`semgrep --test`).
 
+**Do not adopt this in application repos until this repository is public, or
+until `STANDARDS_READ_TOKEN` is set.** A consuming repo's `GITHUB_TOKEN` is
+scoped to the caller and cannot clone this private repo, so the second
+checkout of the Semgrep rules and scripts would fail. Making this repo
+**public** is the preferred end state and awaits David's decision. Until then,
+store a fine-grained PAT with `contents:read` on `engineering-standards` only
+as `STANDARDS_READ_TOKEN` on the consuming repo (placeholder in YAML; never
+commit a real token). Drop the secret once the repo is public.
+
 **Semgrep CE licence:** Semgrep Community Edition is **LGPL-2.1**. Christex
 uses it **only as a CI container image**, not vendored into product source
 or shipped artifacts. The CTO accepted that use.
@@ -27,7 +36,7 @@ or shipped artifacts. The CTO accepted that use.
 | --- | --- | --- |
 | **Semgrep** (SAST) | Every PR | Registry packs (JS/TS/React/Next.js/Node + secrets) **plus** the Christex rules in `semgrep.yml`. ERROR and WARNING only. Diff-aware vs the PR base. Consuming repos do not copy the rules. |
 | **Gitleaks** (secrets) | Every PR **and** a local pre-commit hook | MIT CLI from GitHub Releases (checksum-pinned). Default rules minus noisy `generic-api-key`. Fixtures, vendor, lockfiles allowlisted. Job failure is the signal. |
-| **Dependency audit** | Every PR, when a Node or Python manifest exists | `pnpm audit --audit-level high` (or `npm audit --audit-level=high` if only `package-lock.json`). `pip-audit` for Python, failing on high/critical only. Dependabot PRs are not a substitute. |
+| **Dependency audit** | Every PR, when a Node or Python manifest exists | `pnpm audit --audit-level high`, or `npm audit --audit-level=high` for `package-lock.json`, or `yarn audit --level high` for `yarn.lock`. A bun lockfile without pnpm/npm lock emits a warning (does not run `bun audit`). `pip-audit` for Python, failing on high/critical only. Dependabot PRs are not a substitute. |
 | **New direct deps** | Every PR | Fails if `package.json` / `pyproject.toml` / `requirements*` / `Pipfile` add a new direct name without the `deps-approved` label. Version bumps of existing names pass. |
 | **SECURITY DEFINER catalog** | Opt-in `migrations-path` | Postgres service; apply `*.sql`; fail if any `SECURITY DEFINER` function lacks `search_path` in `proconfig`. Skips when the path is empty or missing. |
 | **Dependabot** | Alerts + weekly version PRs | npm + GitHub Actions. Minor/patch npm grouped. Alerts/security updates are a GitHub **setting**, not this YAML. |
@@ -61,9 +70,9 @@ Rows marked **Review only** stay review-only. This table is the "Enforced by CI"
 ## Adopt in a Christex repo
 
 1. **Allow other org repos to call these workflows** (this repo is private).
-   Post-merge (David): **Settings → Actions → General → Access** → *Accessible from repositories in the `christex-foundation` organization*.
+   Post-merge (David): **Settings → Actions → General → Access** → *Accessible from repositories in the `christex-foundation` organization*. Preferred: make this repo **public** so `STANDARDS_READ_TOKEN` is unnecessary.
 2. **Org settings (once, David):** **Settings → Code security and analysis** → enable **Dependabot alerts** and **Dependabot security updates** for all repositories.
-3. **Call the reusable workflow.** Add a thin caller in the app repo that matches [`examples/security.yml`](examples/security.yml). Do **not** copy `reusable-*.yml`. Pin every `uses:` ref to `@<pin SHA>` (a commit from this repo), never `@main`. Require the job named exactly `ci` in branch protection.
+3. **Call the reusable workflow** only after the repo is public **or** `STANDARDS_READ_TOKEN` is set on the consuming repo. Add a thin caller that matches [`examples/security.yml`](examples/security.yml). Do **not** copy `reusable-*.yml`. Pin every `uses:` ref to `@<pin SHA>` (a commit from this repo), never `@main`. Require the job named exactly `ci` in branch protection. Pass `STANDARDS_READ_TOKEN` while this repo is private (placeholder in YAML).
 4. **Copy config files** (keep them in sync when this repo changes):
    - `.gitleaks.toml`, `.semgrepignore`, `.pre-commit-config.yaml`
    - `.github/dependabot.yml` ← from [`.github/dependabot.yml`](.github/dependabot.yml) (drop the `npm` block if the repo has no `package.json`)
@@ -81,6 +90,7 @@ Rows marked **Review only** stay review-only. This table is the "Enforced by CI"
 
 | Secret | Required | Purpose |
 | --- | --- | --- |
+| `STANDARDS_READ_TOKEN` | While this repo is private | Fine-grained PAT, `contents:read` on `engineering-standards` only. Fallback is `GITHUB_TOKEN` (works only when caller and callee are the same repo). Drop when this repo is public. Placeholder in YAML; never commit a real token. |
 | `SEMGREP_APP_TOKEN` | No | Not used. Scans are Semgrep Community Edition (`semgrep scan`). |
 | `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` | Only with Trivy on a private registry | Registry auth. Use `${{ secrets.GITHUB_TOKEN }}` for GHCR if the job has `packages: read`. |
 
@@ -113,7 +123,7 @@ brew install gitleaks      # or install from GitHub Releases
 | --- | --- | --- |
 | `require-label` | `deps-approved` | Label name for Rule 9 |
 | `migrations-path` | `""` (skip) | Directory of `*.sql`. Missing/empty skips cleanly |
-| `migrate-command` | `""` | Optional; `DATABASE_URL` is set to the test Postgres |
+| `migrate-command` | `""` | Optional; `DATABASE_URL` is set to the test Postgres. **Trusted workflow input only** — never interpolate the PR title or body into this command. |
 | `run-checkov` / `run-trivy` | `false` | Opt-in |
 | `image-ref` | `""` | Required if `run-trivy` is true; must be digest-pinned |
 | `configs` / `extra-config` | JS/TS packs; extra file in the caller if present | Christex `semgrep.yml` is always loaded from this repo |

@@ -51,7 +51,9 @@ on:
         type: string
         default: ""
       migrate-command:
-        description: Optional command that applies migrations (DATABASE_URL is set).
+        description: >-
+          Optional command that applies migrations (DATABASE_URL is set).
+          Trusted workflow input only — never interpolate the PR title or body.
         required: false
         type: string
         default: ""
@@ -76,6 +78,13 @@ on:
         type: string
         default: ubuntu-24.04
     secrets:
+      STANDARDS_READ_TOKEN:
+        description: >-
+          Fine-grained PAT with contents:read on engineering-standards only.
+          Needed while this repo is private: GITHUB_TOKEN is scoped to the
+          caller and cannot clone the callee. Empty falls back to GITHUB_TOKEN
+          (same-repo CI). Drop once this repo is public. Placeholder only.
+        required: false
       REGISTRY_USERNAME:
         description: Optional username for a private registry (Trivy). Placeholder only.
         required: false
@@ -116,6 +125,9 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Run Semgrep
         env:
@@ -221,6 +233,9 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Detect manifests
         id: manifests
@@ -228,7 +243,8 @@ jobs:
           set -euo pipefail
           node=false
           python=false
-          if [ -f package.json ] || [ -f pnpm-lock.yaml ] || [ -f package-lock.json ]; then
+          if [ -f package.json ] || [ -f pnpm-lock.yaml ] || [ -f package-lock.json ] \
+            || [ -f yarn.lock ] || [ -f bun.lock ] || [ -f bun.lockb ]; then
             node=true
           fi
           if [ -f pyproject.toml ] || [ -f requirements.txt ] || [ -f requirements.in ] || [ -f Pipfile ]; then
@@ -254,6 +270,12 @@ jobs:
             pnpm audit --audit-level high
           elif [ -f package-lock.json ]; then
             npm audit --audit-level=high
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            corepack prepare yarn@1.22.22 --activate
+            yarn audit --level high
+          elif [ -f bun.lock ] || [ -f bun.lockb ]; then
+            echo "::warning::Rule 9: package.json has a bun lockfile; this job does not run bun audit. Add pnpm-lock.yaml or package-lock.json so high/critical advisories fail the build."
           else
             echo "package.json present but no lockfile; skipping Node audit."
           fi
@@ -302,6 +324,9 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Gate new direct dependencies
         env:
@@ -344,6 +369,9 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Install psql
         run: |

@@ -5,8 +5,10 @@
 # Replace every @<pin SHA> with a commit SHA from engineering-standards (never
 # @main). Branch protection should require the job named exactly `ci`.
 #
-# This repo is private. After merge, David: Settings → Actions → General →
-# Access → Accessible from repositories in the 'christex-foundation' organization.
+# This repo is private. Do not adopt in app repos until it is public (preferred,
+# David's decision) or STANDARDS_READ_TOKEN is set on the consuming repo.
+# After merge, David: Settings → Actions → General → Access → Accessible from
+# repositories in the 'christex-foundation' organization.
 #
 # Copy config files (not workflows) into the consuming repo root:
 #   .gitleaks.toml  .semgrepignore  .pre-commit-config.yaml
@@ -23,6 +25,8 @@
 # app's own test job must.
 #
 # Secrets on the consuming repo (or org) — placeholders only, never commit values:
+#   STANDARDS_READ_TOKEN fine-grained PAT, contents:read on engineering-standards
+#                        only, while this repo is private. Drop when public.
 #   SEMGREP_APP_TOKEN    not used (Semgrep CE)
 #   REGISTRY_USERNAME    only if you enable Trivy against a private registry
 #   REGISTRY_PASSWORD    only if you enable Trivy against a private registry
@@ -49,12 +53,14 @@ jobs:
     #   require-label: deps-approved
     #   migrations-path: prisma/migrations   # SQL files; skip if the repo has none
     #   # migrate-command: npx prisma migrate deploy
+    #   # Trusted workflow input only — never interpolate the PR title or body.
     #   run-checkov: true                    # only if this repo has IaC
     #   run-trivy: true                      # only with a digest-pinned image-ref
     #   image-ref: ghcr.io/christex-foundation/YOUR_APP@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-    # secrets:
-    #   REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
-    #   REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+    secrets:
+      STANDARDS_READ_TOKEN: ${{ secrets.STANDARDS_READ_TOKEN }}
+      # REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      # REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
 
   ci:
     name: ci

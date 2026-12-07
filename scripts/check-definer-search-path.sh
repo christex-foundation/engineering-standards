@@ -31,6 +31,7 @@ psql_base=(psql "$database_url" -v ON_ERROR_STOP=1 -X -q)
 if [ -n "$migrate_command" ]; then
   echo "Running migrate-command"
   export DATABASE_URL="$database_url"
+  # Trusted workflow input only — never interpolate the PR title or body.
   # shellcheck disable=SC2086
   eval "$migrate_command"
 elif [ -n "$migrations_path" ]; then
