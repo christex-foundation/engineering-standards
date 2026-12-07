@@ -80,7 +80,7 @@ brew install gitleaks      # or install from GitHub Releases
 
 | Workflow | Important inputs | Safe defaults |
 | --- | --- | --- |
-| [`reusable-semgrep.yml`](.github/workflows/reusable-semgrep.yml) | `configs`, `extra-config`, `working-directory` | Packs above; fail on ERROR/WARNING; skip Dependabot PRs |
+| [`reusable-semgrep.yml`](.github/workflows/reusable-semgrep.yml) | `configs`, `extra-config`, `working-directory` | Packs above; fail on ERROR/WARNING; runs on Dependabot PRs too |
 | [`reusable-gitleaks.yml`](.github/workflows/reusable-gitleaks.yml) | `gitleaks-version` | CLI `8.30.1` with a per-arch sha256 map; job failure is the signal |
 | [`reusable-checkov.yml`](.github/workflows/reusable-checkov.yml) | `directory`, `framework`, `skip-if-no-iac` | Skip if no IaC; HIGH/CRITICAL; no secrets framework |
 | [`reusable-trivy.yml`](.github/workflows/reusable-trivy.yml) | **`image-ref` (required, digest)** | HIGH/CRITICAL; `ignore-unfixed: true` |

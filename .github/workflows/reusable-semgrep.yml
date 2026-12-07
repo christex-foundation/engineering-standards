@@ -44,7 +44,6 @@ jobs:
   semgrep:
     name: Semgrep SAST
     runs-on: ${{ inputs.runs-on }}
-    if: github.actor != 'dependabot[bot]'
     container:
       # Semgrep CE 1.188.0 multi-arch index digest (Docker Hub, 7 Dec 2026).
       # Bump tag and digest together on purpose via PR.
