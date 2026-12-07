@@ -1,0 +1,21 @@
+# Isolated copy of christex.scs.rule7.definer-search-path for `semgrep --test`.
+# Keep in sync with the same id in the repo-root semgrep.yml. JS/TS rules cannot
+# share a --test directory with .sql fixtures (the JS parser errors on SQL).
+rules:
+  - id: christex.scs.rule7.definer-search-path
+    message: >-
+      Rule 7: every SECURITY DEFINER function must SET search_path =
+      pg_catalog, pg_temp (not public). A catalog test also asserts this
+      on the migrated database.
+    languages: [generic]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "7"
+      category: security
+    paths:
+      include:
+        - "**/*.sql"
+    pattern-either:
+      - pattern-regex: SECURITY[ \t]+DEFINER(?![^;]{0,300}SET[ \t]+search_path[ \t]*(=|TO)[ \t]*pg_catalog[ \t]*,[ \t]*pg_temp)
+      - pattern-regex: security[ \t]+definer(?![^;]{0,300}SET[ \t]+search_path[ \t]*(=|TO)[ \t]*pg_catalog[ \t]*,[ \t]*pg_temp)

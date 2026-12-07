@@ -41,5 +41,8 @@ paths = [
   '''(^|/)tests/fixtures/''',
   '''(^|/)e2e/fixtures/''',
   '''(^|/)fixtures/''',
+  '''(^|/)tests/sql/''',
+  '''(^|/)semgrep\.ts$''',
+  '''(^|/)semgrep\.py$''',
   '''\.snap$''',
 ]

@@ -81,14 +81,27 @@ jobs:
 
       - name: Run Checkov
         if: ${{ !inputs.skip-if-no-iac || steps.iac.outputs.present == 'true' }}
-        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12.3150.0
-        with:
-          directory: ${{ inputs.directory }}
-          framework: ${{ inputs.framework }}
-          skip_framework: secrets,github_actions
-          hard_fail_on: ${{ inputs.hard-fail-on }}
-          quiet: ${{ inputs.quiet }}
-          compact: true
-          download_external_modules: false
-          output_format: cli
-          skip_results_upload: true
+        env:
+          SCAN_DIR: ${{ inputs.directory }}
+          FRAMEWORK: ${{ inputs.framework }}
+          HARD_FAIL: ${{ inputs.hard-fail-on }}
+          QUIET: ${{ inputs.quiet }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$QUIET" = "true" ]; then
+            extra+=(--quiet)
+          fi
+          # Image digest verified against ghcr.io/v2/bridgecrewio/checkov/manifests/3.4.14
+          # (docker-content-digest) on 7 Dec 2026. checkov-action pins a floating tag.
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -w /src \
+            ghcr.io/bridgecrewio/checkov:3.4.14@sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511 \
+            --directory "${SCAN_DIR:-.}" \
+            --framework "$FRAMEWORK" \
+            --skip-framework secrets,github_actions \
+            --hard-fail-on "$HARD_FAIL" \
+            --compact \
+            --download-external-modules false \
+            "${extra[@]}"

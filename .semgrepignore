@@ -31,6 +31,13 @@ bun.lockb
 **/test/fixtures/
 **/tests/fixtures/
 **/e2e/fixtures/
+# This repo's own Semgrep --test fixtures (positive examples on purpose)
+semgrep.ts
+semgrep.py
+tests/sql/
+examples/e2e/
+# CI checkout of engineering-standards at job.workflow_sha (also --exclude on the scan)
+.christex-standards/
 **/*.snap
 **/*.generated.ts
 **/*.generated.js

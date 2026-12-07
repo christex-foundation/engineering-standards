@@ -1,0 +1,33 @@
+# Fails a PR that adds a new direct dependency unless it has the required label.
+# Rule 9, Christex Secure Coding Standard v1.2.
+#
+#   - uses: christex-foundation/engineering-standards/.github/actions/new-deps@<pin SHA>
+#     with:
+#       require-label: deps-approved
+name: New direct dependency gate
+description: Fail when a PR adds a new direct dependency without the required label
+inputs:
+  require-label:
+    description: Label that is the tech lead's OK for new direct dependencies
+    required: false
+    default: deps-approved
+  base-sha:
+    description: Base commit to diff against. Default is the PR base SHA.
+    required: false
+    default: ""
+  head-sha:
+    description: Head commit to diff. Default is the PR head SHA.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Check new direct dependencies
+      shell: bash
+      env:
+        REQUIRE_LABEL: ${{ inputs.require-label }}
+        BASE_SHA: ${{ inputs.base-sha || github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ inputs.head-sha || github.event.pull_request.head.sha }}
+        PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+      run: python3 "${GITHUB_ACTION_PATH}/check-new-deps.py"

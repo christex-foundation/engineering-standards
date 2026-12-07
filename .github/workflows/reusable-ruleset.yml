@@ -1,0 +1,459 @@
+# One reusable workflow: every SCS v1.2 "Enforced by CI" check a consuming
+# repo's required `ci` job needs. Pin the call to a commit SHA, never @main.
+#
+#   jobs:
+#     ruleset:
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-ruleset.yml@<pin SHA>
+#     ci:
+#       if: always()
+#       needs: [ruleset]
+#       ...
+name: Reusable ruleset
+
+on:
+  workflow_call:
+    inputs:
+      configs:
+        description: Space-separated Semgrep registry packs.
+        required: false
+        type: string
+        default: p/javascript p/typescript p/react p/nextjs p/nodejs p/secrets
+      extra-config:
+        description: Extra --config path in the consuming repo (ignored if missing).
+        required: false
+        type: string
+        default: ""
+      fail-on-findings:
+        description: Fail Semgrep on ERROR or WARNING findings.
+        required: false
+        type: boolean
+        default: true
+      working-directory:
+        description: Subdirectory to scan (monorepos).
+        required: false
+        type: string
+        default: .
+      gitleaks-version:
+        description: Gitleaks CLI version (no "v" prefix). Must match the checksum map.
+        required: false
+        type: string
+        default: "8.30.1"
+      require-label:
+        description: Label that is the tech lead's OK for new direct dependencies.
+        required: false
+        type: string
+        default: deps-approved
+      migrations-path:
+        description: >-
+          Directory of *.sql migrations for the SECURITY DEFINER catalog test.
+          Empty (default) skips the test. The job still reports success.
+        required: false
+        type: string
+        default: ""
+      migrate-command:
+        description: >-
+          Optional command that applies migrations (DATABASE_URL is set).
+          Trusted workflow input only — never interpolate the PR title or body.
+        required: false
+        type: string
+        default: ""
+      run-checkov:
+        description: Opt in to Checkov (only if this repo has IaC).
+        required: false
+        type: boolean
+        default: false
+      run-trivy:
+        description: Opt in to Trivy (only with a digest-pinned image-ref).
+        required: false
+        type: boolean
+        default: false
+      image-ref:
+        description: Digest-pinned image for Trivy (name@sha256:<64 hex>).
+        required: false
+        type: string
+        default: ""
+      runs-on:
+        description: GitHub-hosted runner label.
+        required: false
+        type: string
+        default: ubuntu-24.04
+    secrets:
+      STANDARDS_READ_TOKEN:
+        description: >-
+          Fine-grained PAT with contents:read on engineering-standards only.
+          Needed while this repo is private: GITHUB_TOKEN is scoped to the
+          caller and cannot clone the callee. Empty falls back to GITHUB_TOKEN
+          (same-repo CI). Drop once this repo is public. Placeholder only.
+        required: false
+      REGISTRY_USERNAME:
+        description: Optional username for a private registry (Trivy). Placeholder only.
+        required: false
+      REGISTRY_PASSWORD:
+        description: Optional password/token for a private registry (Trivy). Placeholder only.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Jobs are inlined (not nested reusable workflows). Nested `uses: ./` from a
+  # reusable workflow is resolved against the *caller* on some GitHub runners,
+  # so a consuming repo would not find reusable-semgrep.yml.
+  #
+  # Scripts and semgrep.yml are loaded from this repo at job.workflow_sha
+  # (the callee pin), not github.sha (the caller). See GitHub job context.
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ${{ inputs.runs-on }}
+    container:
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout Christex Semgrep rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
+          persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
+
+      - name: Run Semgrep
+        env:
+          SEMGREP_METRICS: "off"
+          SEMGREP_PACKS: ${{ inputs.configs }}
+          SEMGREP_EXTRA_CONFIG: ${{ inputs.extra-config }}
+          SEMGREP_FAIL: ${{ inputs.fail-on-findings }}
+          SEMGREP_BASELINE: ${{ github.event.pull_request.base.sha }}
+          CHRISTEX_RULES: ${{ github.workspace }}/.christex-standards/semgrep.yml
+        run: |
+          set -eu
+          set --
+          for pack in $SEMGREP_PACKS; do
+            set -- "$@" --config "$pack"
+          done
+          if [ ! -f "$CHRISTEX_RULES" ]; then
+            echo "Christex semgrep.yml missing at $CHRISTEX_RULES" >&2
+            echo "The ruleset must load the pinned rules from engineering-standards." >&2
+            exit 1
+          fi
+          set -- "$@" --config "$CHRISTEX_RULES"
+          if [ -n "$SEMGREP_EXTRA_CONFIG" ] && [ -f "$SEMGREP_EXTRA_CONFIG" ]; then
+            set -- "$@" --config "$SEMGREP_EXTRA_CONFIG"
+          fi
+          if [ "$SEMGREP_FAIL" = "true" ]; then
+            set -- "$@" --error
+          fi
+          if [ -n "$SEMGREP_BASELINE" ]; then
+            set -- "$@" --baseline-commit "$SEMGREP_BASELINE"
+          fi
+          # --exclude in the command so consuming repos cannot miss .semgrepignore
+          # and then fail on this checkout's rule fixtures.
+          semgrep scan --metrics=off --severity ERROR --severity WARNING \
+            --exclude .christex-standards "$@" .
+
+  gitleaks:
+    name: Gitleaks secrets
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Gitleaks
+        env:
+          GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=linux_x64 ;;
+            aarch64|arm64) arch=linux_arm64 ;;
+            *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
+          esac
+          case "${GITLEAKS_VERSION}-${arch}" in
+            8.30.1-linux_x64)
+              checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+              ;;
+            8.30.1-linux_arm64)
+              checksum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+              ;;
+            *)
+              echo "no pinned checksum for gitleaks ${GITLEAKS_VERSION} ${arch}" >&2
+              exit 1
+              ;;
+          esac
+          asset="gitleaks_${GITLEAKS_VERSION}_${arch}.tar.gz"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${asset}" -o "${asset}"
+          echo "${checksum}  ${asset}" | sha256sum -c
+          tar -xzf "${asset}" gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run Gitleaks
+        run: |
+          set -euo pipefail
+          config_args=()
+          if [ -f .gitleaks.toml ]; then
+            config_args+=(--config .gitleaks.toml)
+          elif [ -f gitleaks.toml ]; then
+            config_args+=(--config gitleaks.toml)
+          fi
+          gitleaks detect --source . --redact --verbose --exit-code 1 "${config_args[@]}"
+
+  audit:
+    name: Dependency audit
+    runs-on: ${{ inputs.runs-on }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Christex scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
+          persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
+
+      - name: Detect manifests
+        id: manifests
+        run: |
+          set -euo pipefail
+          node=false
+          python=false
+          if [ -f package.json ] || [ -f pnpm-lock.yaml ] || [ -f package-lock.json ] \
+            || [ -f yarn.lock ] || [ -f bun.lock ] || [ -f bun.lockb ]; then
+            node=true
+          fi
+          if [ -f pyproject.toml ] || [ -f requirements.txt ] || [ -f requirements.in ] || [ -f Pipfile ]; then
+            python=true
+          fi
+          echo "node=${node}" >> "$GITHUB_OUTPUT"
+          echo "python=${python}" >> "$GITHUB_OUTPUT"
+          echo "node=${node} python=${python}"
+
+      - name: Setup Node
+        if: steps.manifests.outputs.node == 'true'
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: "22"
+
+      - name: pnpm/npm audit (high and critical)
+        if: steps.manifests.outputs.node == 'true'
+        run: |
+          set -euo pipefail
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            corepack prepare pnpm@9.15.9 --activate
+            pnpm audit --audit-level high
+          elif [ -f package-lock.json ]; then
+            npm audit --audit-level=high
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            corepack prepare yarn@1.22.22 --activate
+            yarn audit --level high
+          elif [ -f bun.lock ] || [ -f bun.lockb ]; then
+            echo "::warning::Rule 9: package.json has a bun lockfile; this job does not run bun audit. Add pnpm-lock.yaml or package-lock.json so high/critical advisories fail the build."
+          else
+            echo "package.json present but no lockfile; skipping Node audit."
+          fi
+
+      - name: Setup Python
+        if: steps.manifests.outputs.python == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: pip-audit (high and critical)
+        if: steps.manifests.outputs.python == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'pip-audit==2.10.1'
+          set +e
+          python3 -m pip_audit --progress-spinner off --format json > /tmp/pip-audit.json
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            echo "pip-audit failed with status ${status}" >&2
+            cat /tmp/pip-audit.json >&2 || true
+            exit "$status"
+          fi
+          python3 "${{ github.workspace }}/.christex-standards/scripts/pip-audit-fail-high.py" < /tmp/pip-audit.json
+
+      - name: Nothing to audit
+        if: steps.manifests.outputs.node != 'true' && steps.manifests.outputs.python != 'true'
+        run: echo "No Node or Python manifest; skipping dependency audit."
+
+  new-deps:
+    name: New direct dependencies
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout Christex scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
+          persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
+
+      - name: Gate new direct dependencies
+        env:
+          REQUIRE_LABEL: ${{ inputs.require-label }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: python3 "${{ github.workspace }}/.christex-standards/scripts/check-new-deps.py"
+
+  definer-catalog:
+    name: SECURITY DEFINER catalog
+    if: ${{ inputs.migrations-path != '' || inputs.migrate-command != '' }}
+    runs-on: ${{ inputs.runs-on }}
+    services:
+      postgres:
+        # postgres:16.6 multi-arch index digest (Docker Hub, 7 Dec 2026).
+        image: postgres:16.6@sha256:557fea37a744d5f4c8faab304b0a90858b53ab119735a88c131fd19dab802f36
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d app_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Christex scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
+          persist-credentials: false
+          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
+          # with contents:read on engineering-standards; drop when public.
+          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
+
+      - name: Install psql
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Run catalog test
+        env:
+          MIGRATIONS_PATH: ${{ inputs.migrations-path }}
+          MIGRATE_COMMAND: ${{ inputs.migrate-command }}
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/app_db
+        run: bash "${{ github.workspace }}/.christex-standards/scripts/check-definer-search-path.sh"
+
+  checkov:
+    name: Checkov IaC
+    if: ${{ inputs.run-checkov }}
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Detect IaC
+        id: iac
+        run: |
+          set -euo pipefail
+          present=false
+          if git ls-files | grep -Eiq \
+            '\.(tf|tfvars)$|\.tf\.json$|(^|/)cdk\.json$|(^|/)Chart\.yaml$|\.(bicep|bicepparam)$|(^|/)Pulumi\.(yaml|yml)$|(^|/).+\.(cfn|template)\.(yml|yaml|json)$|(^|/)(cloudformation|k8s|kubernetes|helm|terraform)/'
+          then
+            present=true
+          fi
+          echo "present=${present}" >> "$GITHUB_OUTPUT"
+          if [ "$present" = "false" ]; then
+            echo "No Terraform/CloudFormation/Kubernetes/Helm/Bicep/Pulumi files found; skipping Checkov."
+          fi
+
+      - name: Run Checkov
+        if: steps.iac.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            -w /src \
+            ghcr.io/bridgecrewio/checkov:3.4.14@sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511 \
+            --directory . \
+            --framework terraform,cloudformation,kubernetes,helm,arm,bicep \
+            --skip-framework secrets,github_actions \
+            --hard-fail-on HIGH,CRITICAL \
+            --quiet --compact \
+            --download-external-modules false
+
+  trivy:
+    name: Trivy image
+    if: ${{ inputs.run-trivy }}
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Require digest-pinned image
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE_REF" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::image-ref must be digest-pinned (name@sha256:<64 hex>). Got: ${IMAGE_REF}"
+            echo "Floating tags such as :latest, :main, or :v1 are not accepted."
+            exit 1
+          fi
+
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          TRIVY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        with:
+          scan-type: image
+          image-ref: ${{ inputs.image-ref }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          format: table
+          exit-code: "1"
+          version: v0.70.0
+          cache: true

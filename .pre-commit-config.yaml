@@ -12,10 +12,11 @@
 #
 # Skip one commit (break-glass): SKIP=gitleaks git commit ...
 #
-# Pin `rev` to a Gitleaks release tag. Bump on purpose, same version as CI
-# (reusable-gitleaks.yml gitleaks-version).
+# Pin `rev` to the commit SHA of the v8.30.1 tag (same CLI version as CI).
+# Verified: https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1
+# points at 83d9cd684c87d95d656c1458ef04895a7f1cbd8e (git/ref + commits API, 7 Dec 2026).
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e
     hooks:
       - id: gitleaks
