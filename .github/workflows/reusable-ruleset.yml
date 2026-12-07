@@ -113,7 +113,8 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: ${{ runner.temp }}/christex-standards
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
           persist-credentials: false
 
       - name: Run Semgrep
@@ -123,19 +124,19 @@ jobs:
           SEMGREP_EXTRA_CONFIG: ${{ inputs.extra-config }}
           SEMGREP_FAIL: ${{ inputs.fail-on-findings }}
           SEMGREP_BASELINE: ${{ github.event.pull_request.base.sha }}
-          CHRISSTEX_RULES: ${{ runner.temp }}/christex-standards/semgrep.yml
+          CHRISTEX_RULES: ${{ github.workspace }}/.christex-standards/semgrep.yml
         run: |
           set -eu
           set --
           for pack in $SEMGREP_PACKS; do
             set -- "$@" --config "$pack"
           done
-          if [ ! -f "$CHRISSTEX_RULES" ]; then
-            echo "Christex semgrep.yml missing at $CHRISSTEX_RULES" >&2
+          if [ ! -f "$CHRISTEX_RULES" ]; then
+            echo "Christex semgrep.yml missing at $CHRISTEX_RULES" >&2
             echo "The ruleset must load the pinned rules from engineering-standards." >&2
             exit 1
           fi
-          set -- "$@" --config "$CHRISSTEX_RULES"
+          set -- "$@" --config "$CHRISTEX_RULES"
           if [ -n "$SEMGREP_EXTRA_CONFIG" ] && [ -f "$SEMGREP_EXTRA_CONFIG" ]; then
             set -- "$@" --config "$SEMGREP_EXTRA_CONFIG"
           fi
@@ -145,7 +146,10 @@ jobs:
           if [ -n "$SEMGREP_BASELINE" ]; then
             set -- "$@" --baseline-commit "$SEMGREP_BASELINE"
           fi
-          semgrep scan --metrics=off --severity ERROR --severity WARNING "$@" .
+          # --exclude in the command so consuming repos cannot miss .semgrepignore
+          # and then fail on this checkout's rule fixtures.
+          semgrep scan --metrics=off --severity ERROR --severity WARNING \
+            --exclude .christex-standards "$@" .
 
   gitleaks:
     name: Gitleaks secrets
@@ -214,7 +218,8 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: ${{ runner.temp }}/christex-standards
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
           persist-credentials: false
 
       - name: Detect manifests
@@ -273,7 +278,7 @@ jobs:
             cat /tmp/pip-audit.json >&2 || true
             exit "$status"
           fi
-          python3 "${{ runner.temp }}/christex-standards/scripts/pip-audit-fail-high.py" < /tmp/pip-audit.json
+          python3 "${{ github.workspace }}/.christex-standards/scripts/pip-audit-fail-high.py" < /tmp/pip-audit.json
 
       - name: Nothing to audit
         if: steps.manifests.outputs.node != 'true' && steps.manifests.outputs.python != 'true'
@@ -294,7 +299,8 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: ${{ runner.temp }}/christex-standards
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
           persist-credentials: false
 
       - name: Gate new direct dependencies
@@ -303,7 +309,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python3 "${{ runner.temp }}/christex-standards/scripts/check-new-deps.py"
+        run: python3 "${{ github.workspace }}/.christex-standards/scripts/check-new-deps.py"
 
   definer-catalog:
     name: SECURITY DEFINER catalog
@@ -335,7 +341,8 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: ${{ runner.temp }}/christex-standards
+          # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
+          path: .christex-standards
           persist-credentials: false
 
       - name: Install psql
@@ -349,7 +356,7 @@ jobs:
           MIGRATIONS_PATH: ${{ inputs.migrations-path }}
           MIGRATE_COMMAND: ${{ inputs.migrate-command }}
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/app_db
-        run: bash "${{ runner.temp }}/christex-standards/scripts/check-definer-search-path.sh"
+        run: bash "${{ github.workspace }}/.christex-standards/scripts/check-definer-search-path.sh"
 
   checkov:
     name: Checkov IaC

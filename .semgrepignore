@@ -36,6 +36,8 @@ semgrep.ts
 semgrep.py
 tests/sql/
 examples/e2e/
+# CI checkout of engineering-standards at job.workflow_sha (also --exclude on the scan)
+.christex-standards/
 **/*.snap
 **/*.generated.ts
 **/*.generated.js
