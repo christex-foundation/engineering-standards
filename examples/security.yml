@@ -1,0 +1,60 @@
+# Example caller for a Christex application repo (Next.js / TypeScript on Vercel).
+#
+# Copy to:  .github/workflows/security.yml
+# Then pin the @main refs to a commit SHA from engineering-standards once the
+# CTO has merged this ruleset.
+#
+# Required GitHub Actions access: the engineering-standards repo is private.
+# In engineering-standards: Settings → Actions → General → Access →
+# "Accessible from repositories in the 'christex-foundation' organization".
+#
+# Secrets on the consuming repo (or org):
+#   GITLEAKS_LICENSE     required for GitHub org repos — free key from https://gitleaks.io
+#   SEMGREP_APP_TOKEN    not used by this example (Semgrep CE)
+#   REGISTRY_USERNAME    only if you enable Trivy against a private registry
+#   REGISTRY_PASSWORD    only if you enable Trivy against a private registry
+#
+# Also copy into the consuming repo root:
+#   .gitleaks.toml  .semgrepignore  .pre-commit-config.yaml
+#   (optional) semgrep.yml  scripts/gitleaks-pre-commit.sh  scripts/install-gitleaks-hook.sh
+
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@main
+
+  gitleaks:
+    uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@main
+    secrets:
+      GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  # OPT-IN: uncomment only if this repo contains Terraform, CloudFormation,
+  # Kubernetes/Helm, Bicep, ARM, or Pulumi. Do not enable on Vercel-only apps.
+  #
+  # checkov:
+  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-checkov.yml@main
+
+  # OPT-IN: uncomment only after you build a container image, and only with a
+  # digest-pinned reference. Replace the placeholder digest. Never pass :latest.
+  #
+  # trivy:
+  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@main
+  #   with:
+  #     image-ref: ghcr.io/christex-foundation/YOUR_APP@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  #   secrets:
+  #     REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+  #     REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}

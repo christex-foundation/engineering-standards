@@ -1,0 +1,45 @@
+# Christex Gitleaks config (Secure Coding Standard v1.2).
+# Extends the default ruleset. Copy this file to the consuming repo root.
+# Do not put real secrets in allowlists — only paths and false-positive patterns.
+
+title = "Christex Gitleaks"
+
+[extend]
+# Inherit AWS, GitHub, Slack, Stripe, OpenAI, etc. from the Gitleaks binary.
+useDefault = true
+# generic-api-key is the main source of entropy false positives in JS/TS apps.
+# Named-provider rules still catch real keys.
+disabledRules = ["generic-api-key"]
+
+[[allowlists]]
+description = "Vendored code, build output, and lockfiles"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)\.turbo/''',
+  '''(^|/)\.vercel/''',
+  '''(^|/)vendor/''',
+  '''(^|/)dist/''',
+  '''(^|/)build/''',
+  '''(^|/)out/''',
+  '''(^|/)coverage/''',
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)yarn\.lock$''',
+  '''(^|/)bun\.lockb?$''',
+  '''(^|/)go\.sum$''',
+  '''(^|/)Cargo\.lock$''',
+]
+
+[[allowlists]]
+description = "Test fixtures, snapshots, and mock data — not production secrets"
+paths = [
+  '''(^|/)__fixtures__/''',
+  '''(^|/)__mocks__/''',
+  '''(^|/)testdata/''',
+  '''(^|/)test/fixtures/''',
+  '''(^|/)tests/fixtures/''',
+  '''(^|/)e2e/fixtures/''',
+  '''(^|/)fixtures/''',
+  '''\.snap$''',
+]

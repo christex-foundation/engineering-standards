@@ -1,0 +1,53 @@
+# Dependabot version updates — template for Christex repos and live config
+# for engineering-standards.
+#
+# This file does NOT enable Dependabot alerts or security updates. Those are
+# GitHub settings (org or repo), not YAML. Enable them once:
+#
+#   Org:  Settings → Code security and analysis
+#         → Dependabot alerts          → Enable for all repositories
+#         → Dependabot security updates → Enable for all repositories
+#   Repo: Settings → Code security and analysis → same two toggles
+#
+# GitHub Free includes alerts + security updates for private repos.
+# Native GitHub secret scanning / push protection for private repos does not;
+# use Gitleaks (CI + pre-commit) instead.
+#
+# Version updates (this file) open PRs for npm and GitHub Actions. Minor/patch
+# npm bumps are grouped so developers are not flooded. Major bumps stay
+# individual so they get a real review.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - dependencies
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - dependencies
+      - github-actions

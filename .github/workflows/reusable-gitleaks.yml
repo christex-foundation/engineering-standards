@@ -1,0 +1,61 @@
+# Reusable Gitleaks secret scan (Secure Coding Standard v1.2).
+#
+# Official gitleaks-action. GitHub organization repos need a free license
+# from https://gitleaks.io stored as secret GITLEAKS_LICENSE (org or repo).
+# Do not commit the license value.
+#
+# Copy .gitleaks.toml from this repo so allowlists (fixtures, vendor, lockfiles)
+# apply. gitleaks-action auto-detects .gitleaks.toml / gitleaks.toml at repo root.
+#
+#   jobs:
+#     gitleaks:
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@main
+#       secrets:
+#         GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+name: Reusable Gitleaks
+
+on:
+  workflow_call:
+    inputs:
+      enable-pr-comments:
+        description: Post a PR comment when a secret is found. Off by default (CI failure is the signal).
+        required: false
+        type: boolean
+        default: false
+      gitleaks-version:
+        description: Gitleaks CLI version (no "v" prefix). Pinned; bump on purpose.
+        required: false
+        type: string
+        default: "8.30.1"
+      runs-on:
+        description: GitHub-hosted runner label.
+        required: false
+        type: string
+        default: ubuntu-24.04
+    secrets:
+      GITLEAKS_LICENSE:
+        description: Free Gitleaks Action license for GitHub organization repositories (https://gitleaks.io).
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Gitleaks secrets
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          GITLEAKS_ENABLE_COMMENTS: ${{ inputs.enable-pr-comments }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
