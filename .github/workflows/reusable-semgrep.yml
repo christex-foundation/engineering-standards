@@ -58,6 +58,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Checkout Christex Semgrep rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ${{ runner.temp }}/christex-standards
+          persist-credentials: false
+
       - name: Run Semgrep
         env:
           SEMGREP_METRICS: "off"
@@ -65,6 +73,7 @@ jobs:
           SEMGREP_EXTRA_CONFIG: ${{ inputs.extra-config }}
           SEMGREP_FAIL: ${{ inputs.fail-on-findings }}
           SEMGREP_BASELINE: ${{ github.event.pull_request.base.sha }}
+          CHRISSTEX_RULES: ${{ runner.temp }}/christex-standards/semgrep.yml
         # POSIX sh (Semgrep image is Alpine; GitHub defaults container jobs to sh).
         run: |
           set -eu
@@ -72,6 +81,12 @@ jobs:
           for pack in $SEMGREP_PACKS; do
             set -- "$@" --config "$pack"
           done
+          if [ ! -f "$CHRISSTEX_RULES" ]; then
+            echo "Christex semgrep.yml missing at $CHRISSTEX_RULES" >&2
+            echo "The scan must load the pinned rules from engineering-standards." >&2
+            exit 1
+          fi
+          set -- "$@" --config "$CHRISSTEX_RULES"
           if [ -n "$SEMGREP_EXTRA_CONFIG" ] && [ -f "$SEMGREP_EXTRA_CONFIG" ]; then
             set -- "$@" --config "$SEMGREP_EXTRA_CONFIG"
           fi

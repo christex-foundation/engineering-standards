@@ -31,6 +31,11 @@ bun.lockb
 **/test/fixtures/
 **/tests/fixtures/
 **/e2e/fixtures/
+# This repo's own Semgrep --test fixtures (positive examples on purpose)
+semgrep.ts
+semgrep.py
+tests/sql/
+examples/e2e/
 **/*.snap
 **/*.generated.ts
 **/*.generated.js

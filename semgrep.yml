@@ -1,26 +1,832 @@
 # Christex Semgrep policy (Secure Coding Standard v1.2)
 #
-# JS/TS/Next.js web apps + secrets. CI applies these registry packs via
-# reusable-semgrep.yml (keep this list in sync with that workflow's `configs`
-# default):
+# Registry packs applied in reusable-semgrep.yml (keep in sync with that
+# workflow's `configs` default):
+#   p/javascript  p/typescript  p/react  p/nextjs  p/nodejs  p/secrets
 #
-#   p/javascript    JS security
-#   p/typescript    TS security
-#   p/react         React dangerous sinks
-#   p/nextjs        Next.js routing / SSR
-#   p/nodejs        Node.js (fs, child_process, eval, etc.)
-#   p/secrets       Hardcoded credentials
+# This file is the Christex-specific rules. Consuming repos do not copy or
+# edit it. The reusable workflow checkouts this repo at the pinned SHA and
+# passes --config <this file>. To change a rule, open a PR here.
 #
 # Path suppressions (fixtures, vendor, generated): .semgrepignore
 #
-# Local scan (same packs and severities as CI):
+# Conventions a consuming repo must follow (project-supplied lists):
+#
+#   Public routes (Rule 1 deny-by-default)
+#     File: lib/server/public-routes.ts
+#     Python: app/server/public_routes.py (underscore; hyphens are not importable)
+#     Export PUBLIC_ROUTES (Set/frozenset of pathnames, e.g. "/api/health")
+#     and/or isPublicRoute(path) / is_public_route(path). A route handler is
+#     treated as public iff it imports those names from that module. Review
+#     still checks that every listed path belongs on the list.
+#
+#   Auth wrapper (Rule 1 deny-by-default)
+#     requireAuth / withAuth / getAuthContext from lib/server/auth
+#     (Python: require_auth / with_auth / get_auth_context /
+#     Depends(get_current_user) from app/server/auth).
+#
+#   Vendor SDKs (Rule 5)
+#     Paid SDKs are imported only under lib/server/vendors/ (Python:
+#     app/server/vendors/). Extend the import list in this file via a PR
+#     when a project adds a new paid SDK.
+#
+# Local scan (packs + these rules, same severities as CI):
 #   semgrep scan \
 #     --config p/javascript --config p/typescript --config p/react \
 #     --config p/nextjs --config p/nodejs --config p/secrets \
+#     --config semgrep.yml \
 #     --severity ERROR --severity WARNING --error --metrics off
 #
-# Add Christex-specific rules under `rules:` and pass this file to CI with:
-#   with:
-#     extra-config: semgrep.yml
+# Prove the custom rules:
+#   semgrep --test .
 
-rules: []
+rules:
+  # ---------------------------------------------------------------------------
+  # Rule 1 — Authorization and ownership
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule1.no-db-in-routes
+    message: >-
+      Rule 1: route handlers never import the database client. All database
+      access goes through lib/server/data/ (Python: app/server/data/).
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "1"
+      category: security
+    paths:
+      include:
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/app/**/route.tsx"
+        - "**/app/**/route.jsx"
+        - "**/pages/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/app/**/route.js"
+        - "**/src/pages/api/**"
+        - "semgrep.ts"
+    patterns:
+      - pattern-either:
+          - pattern: import { db } from "$SRC"
+          - pattern: import db from "$SRC"
+          - pattern: import { prisma } from "$SRC"
+          - pattern: import prisma from "$SRC"
+          - pattern: import { sql } from "$SRC"
+          - pattern: import { neon } from "$SRC"
+          - pattern: import { drizzle } from "$SRC"
+          - pattern: import { Pool } from "pg"
+          - pattern: import { Pool } from "$SRC"
+          - pattern: import postgres from "postgres"
+          - pattern: import { MongoClient } from "mongodb"
+          - pattern: const { db } = require("$SRC")
+          - pattern: const db = require("$SRC")
+          - pattern: const { prisma } = require("$SRC")
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: (?!.*(lib/server/data|app/server/data|@/lib/server/data|@/app/server/data))
+
+  - id: christex.scs.rule1.no-db-in-routes-python
+    message: >-
+      Rule 1: route handlers never import the database client. All database
+      access goes through app/server/data/.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "1"
+      category: security
+    paths:
+      include:
+        - "**/app/api/**"
+        - "**/app/routers/**"
+        - "**/app/endpoints/**"
+        - "**/app/views/**"
+        - "semgrep.py"
+    pattern-either:
+      - pattern: from $MOD import db
+      - pattern: from $MOD import get_engine
+      - pattern: from $MOD import get_session
+      - pattern: from $MOD import async_session
+      - pattern: from $MOD import SessionLocal
+      - pattern: import psycopg
+      - pattern: import psycopg2
+      - pattern: import asyncpg
+      - pattern: from sqlalchemy import $X
+      - pattern: from sqlalchemy.orm import $X
+      - pattern: from sqlalchemy.ext.asyncio import $X
+
+  - id: christex.scs.rule1.deny-by-default
+    message: >-
+      Rule 1: deny by default. Every route requires a signed-in caller unless
+      it is on the project's public-route list (lib/server/public-routes.ts,
+      exporting PUBLIC_ROUTES / isPublicRoute). Wrap the handler with
+      requireAuth, withAuth, or getAuthContext from lib/server/auth.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "1"
+      category: security
+    paths:
+      include:
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/app/**/route.tsx"
+        - "**/pages/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/pages/api/**"
+        - "semgrep.ts"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              export async function $METHOD(...) {
+                ...
+              }
+          - pattern: |
+              export function $METHOD(...) {
+                ...
+              }
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(GET|POST|PUT|PATCH|DELETE|HEAD)$
+      - pattern-not: |
+          export async function $METHOD(...) {
+            ...
+            requireAuth(...)
+            ...
+          }
+      - pattern-not: |
+          export function $METHOD(...) {
+            ...
+            requireAuth(...)
+            ...
+          }
+      - pattern-not: |
+          export async function $METHOD(...) {
+            ...
+            withAuth(...)
+            ...
+          }
+      - pattern-not: |
+          export async function $METHOD(...) {
+            ...
+            getAuthContext(...)
+            ...
+          }
+      - pattern-not: |
+          export function $METHOD(...) {
+            ...
+            getAuthContext(...)
+            ...
+          }
+      - pattern-not-inside: |
+          import { PUBLIC_ROUTES } from "$P"
+          ...
+      - pattern-not-inside: |
+          import { isPublicRoute } from "$P"
+          ...
+      - pattern-not-inside: |
+          import { PUBLIC_ROUTES, isPublicRoute } from "$P"
+          ...
+
+  - id: christex.scs.rule1.deny-by-default-const-handler
+    message: >-
+      Rule 1: deny by default. Every route requires a signed-in caller unless
+      it is on the project's public-route list. Wrap with withAuth / requireAuth
+      or import PUBLIC_ROUTES from lib/server/public-routes.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "1"
+      category: security
+    paths:
+      include:
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/pages/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/pages/api/**"
+        - "semgrep.ts"
+    patterns:
+      - pattern: |
+          export const $METHOD = async (...) => {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(GET|POST|PUT|PATCH|DELETE|HEAD)$
+      - pattern-not: |
+          export const $METHOD = async (...) => {
+            ...
+            requireAuth(...)
+            ...
+          }
+      - pattern-not: |
+          export const $METHOD = async (...) => {
+            ...
+            getAuthContext(...)
+            ...
+          }
+      - pattern-not-inside: |
+          import { PUBLIC_ROUTES } from "$P"
+          ...
+      - pattern-not-inside: |
+          import { isPublicRoute } from "$P"
+          ...
+
+  - id: christex.scs.rule1.deny-by-default-python
+    message: >-
+      Rule 1: deny by default. Every route requires a signed-in caller unless
+      it is on the public-route list (app/server/public_routes.py). Use
+      require_auth / get_auth_context / Depends(get_current_user) from
+      app/server/auth.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "1"
+      category: security
+    paths:
+      include:
+        - "**/app/api/**"
+        - "**/app/routers/**"
+        - "**/app/endpoints/**"
+        - "semgrep.py"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @$APP.get(...)
+              def $FN(...):
+                ...
+          - pattern: |
+              @$APP.post(...)
+              def $FN(...):
+                ...
+          - pattern: |
+              @$APP.put(...)
+              def $FN(...):
+                ...
+          - pattern: |
+              @$APP.patch(...)
+              def $FN(...):
+                ...
+          - pattern: |
+              @$APP.delete(...)
+              def $FN(...):
+                ...
+          - pattern: |
+              @$APP.get(...)
+              async def $FN(...):
+                ...
+          - pattern: |
+              @$APP.post(...)
+              async def $FN(...):
+                ...
+          - pattern: |
+              @$APP.put(...)
+              async def $FN(...):
+                ...
+          - pattern: |
+              @$APP.patch(...)
+              async def $FN(...):
+                ...
+          - pattern: |
+              @$APP.delete(...)
+              async def $FN(...):
+                ...
+      - pattern-not: |
+          @$APP.get(...)
+          def $FN(...):
+            ...
+            require_auth(...)
+            ...
+      - pattern-not: |
+          @$APP.post(...)
+          def $FN(...):
+            ...
+            require_auth(...)
+            ...
+      - pattern-not: |
+          @$APP.get(...)
+          async def $FN(...):
+            ...
+            require_auth(...)
+            ...
+      - pattern-not: |
+          @$APP.post(...)
+          async def $FN(...):
+            ...
+            require_auth(...)
+            ...
+      - pattern-not: |
+          @$APP.get(...)
+          async def $FN(...):
+            ...
+            get_auth_context(...)
+            ...
+      - pattern-not: |
+          @$APP.post(...)
+          async def $FN(...):
+            ...
+            get_auth_context(...)
+            ...
+      - pattern-not-inside: |
+          from app.server.public_routes import PUBLIC_ROUTES
+          ...
+      - pattern-not-inside: |
+          from app.server.public_routes import is_public_route
+          ...
+      - pattern-not-inside: |
+          from app.server.auth import get_current_user
+          ...
+      - pattern-not-inside: |
+          from app.server.auth import require_auth
+          ...
+
+  # ---------------------------------------------------------------------------
+  # Rule 2 — Outbound fetch and proxied content
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule2.fetch-non-literal
+    message: >-
+      Rule 2: fetch remote URLs only through lib/server/safe-fetch. Semgrep
+      fails a server-side fetch with a non-literal URL outside that helper.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "2"
+      category: security
+    paths:
+      include:
+        - "**/app/api/**"
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/pages/api/**"
+        - "**/lib/server/**"
+        - "**/src/app/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/pages/api/**"
+        - "**/src/lib/server/**"
+        - "semgrep.ts"
+      exclude:
+        - "**/lib/server/safe-fetch"
+        - "**/lib/server/safe-fetch.*"
+        - "**/lib/server/safe-fetch/**"
+        - "**/app/server/safe-fetch"
+        - "**/app/server/safe-fetch.*"
+        - "**/app/server/safe-fetch/**"
+        - "**/src/lib/server/safe-fetch"
+        - "**/src/lib/server/safe-fetch.*"
+        - "**/src/lib/server/safe-fetch/**"
+    patterns:
+      - pattern-either:
+          - pattern: fetch($URL)
+          - pattern: fetch($URL, ...)
+      - pattern-not: fetch("...")
+      - pattern-not: fetch("...", ...)
+      - pattern-not: fetch('...')
+      - pattern-not: fetch('...', ...)
+
+  - id: christex.scs.rule2.fetch-non-literal-python
+    message: >-
+      Rule 2: fetch remote URLs only through app/server/safe-fetch. Semgrep
+      fails a server-side fetch with a non-literal URL outside that helper.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "2"
+      category: security
+    paths:
+      include:
+        - "**/app/**"
+        - "semgrep.py"
+      exclude:
+        - "**/app/server/safe_fetch.py"
+        - "**/app/server/safe-fetch.py"
+        - "**/app/server/safe_fetch/**"
+        - "**/app/server/safe-fetch/**"
+        - "**/tests/**"
+    patterns:
+      - pattern-either:
+          - pattern: requests.get($URL, ...)
+          - pattern: requests.post($URL, ...)
+          - pattern: requests.request($M, $URL, ...)
+          - pattern: httpx.get($URL, ...)
+          - pattern: httpx.post($URL, ...)
+          - pattern: httpx.request($M, $URL, ...)
+          - pattern: urllib.request.urlopen($URL, ...)
+      - pattern-not: requests.get("...", ...)
+      - pattern-not: requests.post("...", ...)
+      - pattern-not: httpx.get("...", ...)
+      - pattern-not: httpx.post("...", ...)
+      - pattern-not: urllib.request.urlopen("...", ...)
+
+  - id: christex.scs.rule2.copy-upstream-content-type
+    message: >-
+      Rule 2: serve proxied content only with a content type from a fixed
+      allowlist, set by us, never copied from the upstream response.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "2"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    pattern-either:
+      - pattern: |
+          new Response($BODY, { headers: { "Content-Type": $R.headers.get("content-type") } })
+      - pattern: |
+          new Response($BODY, { headers: { "Content-Type": $R.headers.get("Content-Type") } })
+      - pattern: |
+          new Response($BODY, { headers: { "content-type": $R.headers.get("content-type") } })
+      - pattern: $H.set("Content-Type", $R.headers.get("content-type"))
+      - pattern: $H.set("Content-Type", $R.headers.get("Content-Type"))
+      - pattern: $H.set("content-type", $R.headers.get("content-type"))
+      - pattern: $H.append("Content-Type", $R.headers.get("content-type"))
+
+  - id: christex.scs.rule2.copy-upstream-content-type-python
+    message: >-
+      Rule 2: serve proxied content only with a content type from a fixed
+      allowlist, set by us, never copied from the upstream response.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "2"
+      category: security
+    pattern-either:
+      - pattern: $H["Content-Type"] = $R.headers["content-type"]
+      - pattern: $H["Content-Type"] = $R.headers.get("content-type")
+      - pattern: $H["content-type"] = $R.headers["content-type"]
+      - pattern: Response($BODY, media_type=$R.headers["content-type"])
+      - pattern: Response($BODY, media_type=$R.headers.get("content-type"))
+
+  # ---------------------------------------------------------------------------
+  # Rule 3 — Browser security (CSP + closed CORS)
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule3.script-src-unsafe
+    message: >-
+      Rule 3: script-src must not contain 'unsafe-inline' or 'unsafe-eval'.
+      Use a per-request nonce plus 'strict-dynamic', or SHA-256 hashes for
+      static exports. style-src is not checked.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "3"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    pattern-regex: script-src[^;\n]*unsafe-(inline|eval)
+
+  - id: christex.scs.rule3.cors-reflect-origin
+    message: >-
+      Rule 3: CORS is closed by default. Never reflect the request Origin
+      header, and never combine a wildcard origin with credentials.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "3"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    pattern-either:
+      - pattern: $H.set("Access-Control-Allow-Origin", $REQ.headers.get("origin"))
+      - pattern: $H.set("Access-Control-Allow-Origin", $REQ.headers.get("Origin"))
+      - pattern: $H.set("Access-Control-Allow-Origin", $REQ.headers.origin)
+      - pattern: |
+          { "Access-Control-Allow-Origin": $REQ.headers.get("origin") }
+      - pattern: |
+          { "Access-Control-Allow-Origin": $REQ.headers.get("Origin") }
+
+  - id: christex.scs.rule3.cors-wildcard-credentials
+    message: >-
+      Rule 3: CORS is closed by default. Never combine a wildcard origin with
+      credentials.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "3"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    patterns:
+      - pattern-inside: |
+          $H.set("Access-Control-Allow-Origin", "*")
+          ...
+      - pattern: $H.set("Access-Control-Allow-Credentials", "true")
+
+  # ---------------------------------------------------------------------------
+  # Rule 4 — Secrets
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule4.secret-in-url
+    message: >-
+      Rule 4: never put a secret in a URL. Send it in a header.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "4"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    pattern-regex: '[?&][\w-]+=\$\{[^}\n]*(SECRET|TOKEN|PASSWORD|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)'
+
+  - id: christex.scs.rule4.secret-in-url-python
+    message: >-
+      Rule 4: never put a secret in a URL. Send it in a header.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "4"
+      category: security
+    pattern-regex: '[?&][\w-]+=\{[^}\n]*(SECRET|TOKEN|PASSWORD|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)'
+
+  - id: christex.scs.rule4.logger-not-from-helper
+    message: >-
+      Rule 4: never log a secret. Every logger is built from lib/server/log,
+      whose masking helper masks known secret fields, auth headers, and
+      query strings.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "4"
+      category: security
+    paths:
+      include:
+        - "**/app/**"
+        - "**/lib/**"
+        - "**/src/**"
+        - "**/pages/**"
+        - "semgrep.ts"
+      exclude:
+        - "**/lib/server/log"
+        - "**/lib/server/log.*"
+        - "**/lib/server/log/**"
+        - "**/app/server/log"
+        - "**/app/server/log.*"
+        - "**/app/server/log/**"
+        - "**/src/lib/server/log"
+        - "**/src/lib/server/log.*"
+        - "**/src/lib/server/log/**"
+        - "**/*.test.ts"
+        - "**/*.test.js"
+        - "**/*.spec.ts"
+    pattern-either:
+      - pattern: import pino from "pino"
+      - pattern: import $X from "pino"
+      - pattern: import * as $X from "pino"
+      - pattern: import winston from "winston"
+      - pattern: import $X from "winston"
+      - pattern: import * as $X from "winston"
+      - pattern: require("pino")
+      - pattern: require("winston")
+
+  - id: christex.scs.rule4.logger-not-from-helper-python
+    message: >-
+      Rule 4: never log a secret. Every logger is built from app/server/log.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "4"
+      category: security
+    paths:
+      include:
+        - "**/app/**"
+        - "semgrep.py"
+      exclude:
+        - "**/app/server/log.py"
+        - "**/app/server/log/**"
+        - "**/tests/**"
+    pattern-either:
+      - pattern: import logging
+      - pattern: from logging import getLogger
+      - pattern: from logging import $X
+      - pattern: import structlog
+      - pattern: from structlog import $X
+
+  - id: christex.scs.rule4.secret-in-client
+    message: >-
+      Rule 4: no secrets in client code. Anything in a browser bundle is
+      public. Only keys designed to be public (NEXT_PUBLIC_*) may appear
+      there.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "4"
+      category: security
+    paths:
+      include:
+        - "**/*.tsx"
+        - "**/*.jsx"
+        - "**/lib/client/**"
+        - "**/src/lib/client/**"
+        - "**/components/**"
+        - "semgrep.ts"
+    patterns:
+      - pattern-inside: |
+          "use client"
+          ...
+      - pattern-either:
+          - pattern: process.env.$VAR
+          - pattern: env.$VAR
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: ^(?!NEXT_PUBLIC_)(?i).*(SECRET|TOKEN|PASSWORD|API_KEY|APIKEY|PRIVATE|DATABASE|CREDENTIAL|SIGNING).*
+
+  # ---------------------------------------------------------------------------
+  # Rule 5 — Paid vendor calls
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule5.vendor-sdk-outside-wrapper
+    message: >-
+      Rule 5: every paid third-party call goes through lib/server/vendors/.
+      Vendor SDKs are imported only there. Add a new SDK to this rule via a
+      PR on engineering-standards.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "5"
+      category: security
+    paths:
+      exclude:
+        - "**/lib/server/vendors/**"
+        - "**/app/server/vendors/**"
+        - "**/src/lib/server/vendors/**"
+        - "**/*.test.ts"
+        - "**/*.spec.ts"
+        - "**/*.sql"
+    pattern-either:
+      - pattern: import $X from "stripe"
+      - pattern: import * as $X from "stripe"
+      - pattern: import $X from "openai"
+      - pattern: import $X from "@anthropic-ai/sdk"
+      - pattern: import $X from "@google/generative-ai"
+      - pattern: import $X from "@google-cloud/vertexai"
+      - pattern: import $X from "twilio"
+      - pattern: import $X from "@sendgrid/mail"
+      - pattern: import $X from "resend"
+      - pattern: import $X from "postmark"
+      - pattern: import $X from "@mapbox/mapbox-sdk"
+      - pattern: import $X from "@googlemaps/google-maps-services-js"
+      - pattern: import $X from "replicate"
+      - pattern: import $X from "groq-sdk"
+      - pattern: import $X from "@mistralai/mistralai"
+      - pattern: require("stripe")
+      - pattern: require("openai")
+      - pattern: require("twilio")
+
+  - id: christex.scs.rule5.vendor-sdk-outside-wrapper-python
+    message: >-
+      Rule 5: every paid third-party call goes through app/server/vendors/.
+      Vendor SDKs are imported only there.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "5"
+      category: security
+    paths:
+      include:
+        - "**/app/**"
+        - "semgrep.py"
+      exclude:
+        - "**/app/server/vendors/**"
+        - "**/tests/**"
+    pattern-either:
+      - pattern: import stripe
+      - pattern: import openai
+      - pattern: import anthropic
+      - pattern: import twilio
+      - pattern: from twilio.rest import Client
+      - pattern: import sendgrid
+      - pattern: from sendgrid import SendGridAPIClient
+      - pattern: import googlemaps
+      - pattern: import groq
+
+  # ---------------------------------------------------------------------------
+  # Rule 6 — Schema validation at the boundary
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule6.raw-json-destructure
+    message: >-
+      Rule 6: validate every input at the boundary with a schema. Use the
+      parsed value, never the raw input. Do not destructure await req.json().
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "6"
+      category: security
+    paths:
+      exclude:
+        - "**/*.sql"
+    pattern-either:
+      - pattern: const { ... } = await $REQ.json()
+      - pattern: let { ... } = await $REQ.json()
+      - pattern: var { ... } = await $REQ.json()
+
+  - id: christex.scs.rule6.raw-json-unparsed
+    message: >-
+      Rule 6: validate every input at the boundary with a schema (Zod
+      parse / safeParse). Use the parsed value, never the raw req.json().
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "6"
+      category: security
+    paths:
+      include:
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/pages/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/pages/api/**"
+        - "semgrep.ts"
+    pattern-either:
+      - pattern: const $BODY = await $REQ.json()
+      - pattern: let $BODY = await $REQ.json()
+      - pattern: var $BODY = await $REQ.json()
+
+  - id: christex.scs.rule6.raw-search-params
+    message: >-
+      Rule 6: validate query strings at the boundary with a schema. Do not
+      use searchParams.get without a schema parse.
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "6"
+      category: security
+    paths:
+      include:
+        - "**/app/**/route.ts"
+        - "**/app/**/route.js"
+        - "**/pages/api/**"
+        - "**/src/app/**/route.ts"
+        - "**/src/pages/api/**"
+        - "semgrep.ts"
+    patterns:
+      - pattern: $REQ.nextUrl.searchParams.get(...)
+      - pattern-not-inside: $SCHEMA.parse(...)
+      - pattern-not-inside: $SCHEMA.safeParse(...)
+
+  - id: christex.scs.rule6.raw-json-python
+    message: >-
+      Rule 6: validate every input at the boundary with a Pydantic model.
+      Use model_validate; do not use the raw request JSON.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "6"
+      category: security
+    paths:
+      include:
+        - "**/app/api/**"
+        - "**/app/routers/**"
+        - "**/app/endpoints/**"
+        - "semgrep.py"
+    pattern: $DATA = await $REQ.json()
+
+  # ---------------------------------------------------------------------------
+  # Rule 7 — SECURITY DEFINER search_path in migrations
+  # ---------------------------------------------------------------------------
+
+  - id: christex.scs.rule7.definer-search-path
+    message: >-
+      Rule 7: every SECURITY DEFINER function must SET search_path =
+      pg_catalog, pg_temp (not public). A catalog test also asserts this
+      on the migrated database.
+    languages: [generic]
+    severity: ERROR
+    metadata:
+      standard: christex-scs-v1.2
+      scs-rule: "7"
+      category: security
+    paths:
+      include:
+        - "**/*.sql"
+    pattern-either:
+      - pattern-regex: SECURITY[ \t]+DEFINER(?![^;]{0,300}SET[ \t]+search_path[ \t]*(=|TO)[ \t]*pg_catalog[ \t]*,[ \t]*pg_temp)
+      - pattern-regex: security[ \t]+definer(?![^;]{0,300}SET[ \t]+search_path[ \t]*(=|TO)[ \t]*pg_catalog[ \t]*,[ \t]*pg_temp)

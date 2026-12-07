@@ -1,0 +1,27 @@
+# Catalog test: every SECURITY DEFINER function has search_path in proconfig.
+# Rule 7, Christex Secure Coding Standard v1.2. Opt-in via migrations-path.
+name: SECURITY DEFINER search_path catalog test
+description: Fail if any SECURITY DEFINER function lacks a pinned search_path
+inputs:
+  migrations-path:
+    description: Directory of *.sql migrations to apply before the catalog query
+    required: false
+    default: ""
+  migrate-command:
+    description: Optional shell command that applies migrations (uses DATABASE_URL)
+    required: false
+    default: ""
+  database-url:
+    description: Postgres URL for the test database
+    required: false
+    default: "postgres://postgres:postgres@127.0.0.1:5432/app_db"
+runs:
+  using: composite
+  steps:
+    - name: Run SECURITY DEFINER catalog test
+      shell: bash
+      env:
+        MIGRATIONS_PATH: ${{ inputs.migrations-path }}
+        MIGRATE_COMMAND: ${{ inputs.migrate-command }}
+        DATABASE_URL: ${{ inputs.database-url }}
+      run: bash "${GITHUB_ACTION_PATH}/check-definer-search-path.sh"

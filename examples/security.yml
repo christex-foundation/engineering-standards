@@ -1,7 +1,7 @@
 # Example caller for a Christex application repo (Next.js / TypeScript on Vercel).
 #
 # Put a caller like this in the consuming repo's .github/workflows/. It *calls*
-# the reusable workflows in engineering-standards — do not copy reusable-*.yml.
+# the one reusable ruleset in engineering-standards — do not copy reusable-*.yml.
 # Replace every @<pin SHA> with a commit SHA from engineering-standards (never
 # @main). Branch protection should require the job named exactly `ci`.
 #
@@ -10,8 +10,17 @@
 #
 # Copy config files (not workflows) into the consuming repo root:
 #   .gitleaks.toml  .semgrepignore  .pre-commit-config.yaml
-#   (optional) semgrep.yml  scripts/gitleaks-pre-commit.sh  scripts/install-gitleaks-hook.sh
 #   .github/dependabot.yml  (drop the npm block if the repo has no package.json)
+#   (optional) scripts/gitleaks-pre-commit.sh  scripts/install-gitleaks-hook.sh
+# Do not copy semgrep.yml — the reusable workflow loads the Christex rules from
+# this repo at the pinned SHA.
+#
+# Public-route list (Rule 1): lib/server/public-routes.ts exporting PUBLIC_ROUTES
+# (or app/server/public_routes.py). See examples/lib/server/public-routes.ts.
+#
+# Header baseline e2e (Rule 3): copy examples/e2e/header-baseline.spec.ts into the
+# app's Playwright (or equivalent) suite. The shared ruleset cannot run it; the
+# app's own test job must.
 #
 # Secrets on the consuming repo (or org) — placeholders only, never commit values:
 #   SEMGREP_APP_TOKEN    not used (Semgrep CE)
@@ -34,45 +43,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  semgrep:
-    uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@<pin SHA>
-
-  gitleaks:
-    uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@<pin SHA>
-
-  # OPT-IN: uncomment only if this repo contains Terraform, CloudFormation,
-  # Kubernetes/Helm, Bicep, ARM, or Pulumi. Do not enable on Vercel-only apps.
-  # If you enable it, add `checkov` to `ci.needs` below.
-  #
-  # checkov:
-  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-checkov.yml@<pin SHA>
-
-  # OPT-IN: uncomment only after you build a container image, and only with a
-  # digest-pinned reference. Replace the placeholder digest. Never pass :latest.
-  # If you enable it, add `trivy` to `ci.needs` below.
-  #
-  # trivy:
-  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@<pin SHA>
-  #   with:
-  #     image-ref: ghcr.io/christex-foundation/YOUR_APP@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-  #   secrets:
-  #     REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
-  #     REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+  ruleset:
+    uses: christex-foundation/engineering-standards/.github/workflows/reusable-ruleset.yml@<pin SHA>
+    # with:
+    #   require-label: deps-approved
+    #   migrations-path: prisma/migrations   # SQL files; skip if the repo has none
+    #   # migrate-command: npx prisma migrate deploy
+    #   run-checkov: true                    # only if this repo has IaC
+    #   run-trivy: true                      # only with a digest-pinned image-ref
+    #   image-ref: ghcr.io/christex-foundation/YOUR_APP@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    # secrets:
+    #   REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+    #   REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
 
   ci:
     name: ci
     if: always()
-    needs: [semgrep, gitleaks]
+    needs: [ruleset]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every needed job to succeed
         env:
-          SEMGREP: ${{ needs.semgrep.result }}
-          GITLEAKS: ${{ needs.gitleaks.result }}
+          RULESET: ${{ needs.ruleset.result }}
         run: |
           set -euo pipefail
-          echo "semgrep=${SEMGREP} gitleaks=${GITLEAKS}"
-          if [ "$SEMGREP" != "success" ] || [ "$GITLEAKS" != "success" ]; then
+          echo "ruleset=${RULESET}"
+          if [ "$RULESET" != "success" ]; then
             echo "ci failed: every needed job must be success"
             exit 1
           fi

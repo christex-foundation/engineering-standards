@@ -1,0 +1,76 @@
+# CI for engineering-standards itself. Consuming repos call reusable-ruleset.yml
+# from their own required `ci` job; they do not copy this file.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep-test:
+    name: semgrep --test
+    runs-on: ubuntu-24.04
+    container:
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove custom rules
+        # POSIX sh: Semgrep image is Alpine and may not have bash.
+        run: |
+          set -eu
+          python3 - <<'PY'
+          from pathlib import Path
+          root_yml = Path("semgrep.yml").read_text()
+          sql_yml = Path("tests/sql/semgrep.yml").read_text()
+          needle = "SECURITY[ \\t]+DEFINER(?![^;]{0,300}SET"
+          if needle not in root_yml or needle not in sql_yml:
+              raise SystemExit("tests/sql/semgrep.yml is out of sync with semgrep.yml Rule 7")
+          print("Rule 7 regex in tests/sql/semgrep.yml matches semgrep.yml")
+          PY
+          semgrep --test .
+          semgrep --test tests/sql
+
+  new-deps-selftest:
+    name: new-deps script self-test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run new-deps fixtures
+        run: ./scripts/test-new-deps.sh
+
+  ruleset:
+    uses: ./.github/workflows/reusable-ruleset.yml
+
+  ci:
+    name: ci
+    if: always()
+    needs: [semgrep-test, new-deps-selftest, ruleset]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every needed job to succeed
+        env:
+          SEMGREP_TEST: ${{ needs.semgrep-test.result }}
+          NEW_DEPS_TEST: ${{ needs.new-deps-selftest.result }}
+          RULESET: ${{ needs.ruleset.result }}
+        run: |
+          set -euo pipefail
+          echo "semgrep-test=${SEMGREP_TEST} new-deps-selftest=${NEW_DEPS_TEST} ruleset=${RULESET}"
+          if [ "$SEMGREP_TEST" != "success" ] || [ "$NEW_DEPS_TEST" != "success" ] || [ "$RULESET" != "success" ]; then
+            echo "ci failed: every needed job must be success"
+            exit 1
+          fi
