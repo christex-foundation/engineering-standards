@@ -1,0 +1,26 @@
+# Christex Semgrep policy (Secure Coding Standard v1.2)
+#
+# JS/TS/Next.js web apps + secrets. CI applies these registry packs via
+# reusable-semgrep.yml (keep this list in sync with that workflow's `configs`
+# default):
+#
+#   p/javascript    JS security
+#   p/typescript    TS security
+#   p/react         React dangerous sinks
+#   p/nextjs        Next.js routing / SSR
+#   p/nodejs        Node.js (fs, child_process, eval, etc.)
+#   p/secrets       Hardcoded credentials
+#
+# Path suppressions (fixtures, vendor, generated): .semgrepignore
+#
+# Local scan (same packs and severities as CI):
+#   semgrep scan \
+#     --config p/javascript --config p/typescript --config p/react \
+#     --config p/nextjs --config p/nodejs --config p/secrets \
+#     --severity ERROR --severity WARNING --error --metrics off
+#
+# Add Christex-specific rules under `rules:` and pass this file to CI with:
+#   with:
+#     extra-config: semgrep.yml
+
+rules: []

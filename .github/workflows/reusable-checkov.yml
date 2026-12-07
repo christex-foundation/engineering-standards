@@ -1,0 +1,94 @@
+# Reusable Checkov IaC scan (Secure Coding Standard v1.2).
+#
+# OPT-IN: only call this workflow from repos that have Terraform,
+# CloudFormation, Kubernetes/Helm, Bicep, ARM, or Pulumi. Repos with no IaC
+# should not add this job. If it is called anyway, skip-if-no-iac (default
+# true) exits 0 without failing.
+#
+#   jobs:
+#     checkov:
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-checkov.yml@<pin SHA>
+name: Reusable Checkov
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: Directory to scan.
+        required: false
+        type: string
+        default: "."
+      framework:
+        description: >-
+          Comma-separated Checkov frameworks. Secrets scanning is omitted
+          (Gitleaks covers that). Dockerfile is omitted unless you add it —
+          most Christex Vercel apps have no image.
+        required: false
+        type: string
+        default: terraform,cloudformation,kubernetes,helm,arm,bicep
+      skip-if-no-iac:
+        description: Skip quietly when the repo has no IaC files.
+        required: false
+        type: boolean
+        default: true
+      hard-fail-on:
+        description: Severities that fail CI. LOW/MEDIUM are reported only if Checkov prints them; they do not fail the job.
+        required: false
+        type: string
+        default: HIGH,CRITICAL
+      quiet:
+        description: Print failed checks only.
+        required: false
+        type: boolean
+        default: true
+      runs-on:
+        description: GitHub-hosted runner label.
+        required: false
+        type: string
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  checkov:
+    name: Checkov IaC
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Detect IaC
+        id: iac
+        if: ${{ inputs.skip-if-no-iac }}
+        env:
+          SCAN_DIR: ${{ inputs.directory }}
+        run: |
+          set -euo pipefail
+          root="${SCAN_DIR:-.}"
+          present=false
+          if git ls-files -- "$root" | grep -Eiq \
+            '\.(tf|tfvars)$|\.tf\.json$|(^|/)cdk\.json$|(^|/)Chart\.yaml$|\.(bicep|bicepparam)$|(^|/)Pulumi\.(yaml|yml)$|(^|/).+\.(cfn|template)\.(yml|yaml|json)$|(^|/)(cloudformation|k8s|kubernetes|helm|terraform)/'
+          then
+            present=true
+          fi
+          echo "present=${present}" >> "$GITHUB_OUTPUT"
+          if [ "$present" = "false" ]; then
+            echo "No Terraform/CloudFormation/Kubernetes/Helm/Bicep/Pulumi files found; skipping Checkov."
+          fi
+
+      - name: Run Checkov
+        if: ${{ !inputs.skip-if-no-iac || steps.iac.outputs.present == 'true' }}
+        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12.3150.0
+        with:
+          directory: ${{ inputs.directory }}
+          framework: ${{ inputs.framework }}
+          skip_framework: secrets,github_actions
+          hard_fail_on: ${{ inputs.hard-fail-on }}
+          quiet: ${{ inputs.quiet }}
+          compact: true
+          download_external_modules: false
+          output_format: cli
+          skip_results_upload: true

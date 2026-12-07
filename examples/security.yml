@@ -1,0 +1,78 @@
+# Example caller for a Christex application repo (Next.js / TypeScript on Vercel).
+#
+# Put a caller like this in the consuming repo's .github/workflows/. It *calls*
+# the reusable workflows in engineering-standards — do not copy reusable-*.yml.
+# Replace every @<pin SHA> with a commit SHA from engineering-standards (never
+# @main). Branch protection should require the job named exactly `ci`.
+#
+# This repo is private. After merge, David: Settings → Actions → General →
+# Access → Accessible from repositories in the 'christex-foundation' organization.
+#
+# Copy config files (not workflows) into the consuming repo root:
+#   .gitleaks.toml  .semgrepignore  .pre-commit-config.yaml
+#   (optional) semgrep.yml  scripts/gitleaks-pre-commit.sh  scripts/install-gitleaks-hook.sh
+#   .github/dependabot.yml  (drop the npm block if the repo has no package.json)
+#
+# Secrets on the consuming repo (or org) — placeholders only, never commit values:
+#   SEMGREP_APP_TOKEN    not used (Semgrep CE)
+#   REGISTRY_USERNAME    only if you enable Trivy against a private registry
+#   REGISTRY_PASSWORD    only if you enable Trivy against a private registry
+
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@<pin SHA>
+
+  gitleaks:
+    uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@<pin SHA>
+
+  # OPT-IN: uncomment only if this repo contains Terraform, CloudFormation,
+  # Kubernetes/Helm, Bicep, ARM, or Pulumi. Do not enable on Vercel-only apps.
+  # If you enable it, add `checkov` to `ci.needs` below.
+  #
+  # checkov:
+  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-checkov.yml@<pin SHA>
+
+  # OPT-IN: uncomment only after you build a container image, and only with a
+  # digest-pinned reference. Replace the placeholder digest. Never pass :latest.
+  # If you enable it, add `trivy` to `ci.needs` below.
+  #
+  # trivy:
+  #   uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@<pin SHA>
+  #   with:
+  #     image-ref: ghcr.io/christex-foundation/YOUR_APP@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  #   secrets:
+  #     REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+  #     REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+
+  ci:
+    name: ci
+    if: always()
+    needs: [semgrep, gitleaks]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every needed job to succeed
+        env:
+          SEMGREP: ${{ needs.semgrep.result }}
+          GITLEAKS: ${{ needs.gitleaks.result }}
+        run: |
+          set -euo pipefail
+          echo "semgrep=${SEMGREP} gitleaks=${GITLEAKS}"
+          if [ "$SEMGREP" != "success" ] || [ "$GITLEAKS" != "success" ]; then
+            echo "ci failed: every needed job must be success"
+            exit 1
+          fi

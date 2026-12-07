@@ -1,0 +1,85 @@
+# Reusable Semgrep SAST scan (Secure Coding Standard v1.2).
+# Community Edition — no SEMGREP_APP_TOKEN required.
+#
+#   jobs:
+#     semgrep:
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@<pin SHA>
+name: Reusable Semgrep
+
+on:
+  workflow_call:
+    inputs:
+      configs:
+        description: >-
+          Space-separated Semgrep registry packs or paths. Default is the
+          Christex JS/TS/Next.js + secrets baseline.
+        required: false
+        type: string
+        default: p/javascript p/typescript p/react p/nextjs p/nodejs p/secrets
+      extra-config:
+        description: Extra --config path in the consuming repo (ignored if missing).
+        required: false
+        type: string
+        default: ""
+      fail-on-findings:
+        description: Fail the job when Semgrep reports ERROR or WARNING findings.
+        required: false
+        type: boolean
+        default: true
+      working-directory:
+        description: Subdirectory to scan (monorepos). Default is the repository root.
+        required: false
+        type: string
+        default: .
+      runs-on:
+        description: GitHub-hosted runner label.
+        required: false
+        type: string
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ${{ inputs.runs-on }}
+    container:
+      # Semgrep CE 1.188.0 multi-arch index digest (Docker Hub, 7 Dec 2026).
+      # Bump tag and digest together on purpose via PR.
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Semgrep
+        env:
+          SEMGREP_METRICS: "off"
+          SEMGREP_PACKS: ${{ inputs.configs }}
+          SEMGREP_EXTRA_CONFIG: ${{ inputs.extra-config }}
+          SEMGREP_FAIL: ${{ inputs.fail-on-findings }}
+          SEMGREP_BASELINE: ${{ github.event.pull_request.base.sha }}
+        # POSIX sh (Semgrep image is Alpine; GitHub defaults container jobs to sh).
+        run: |
+          set -eu
+          set --
+          for pack in $SEMGREP_PACKS; do
+            set -- "$@" --config "$pack"
+          done
+          if [ -n "$SEMGREP_EXTRA_CONFIG" ] && [ -f "$SEMGREP_EXTRA_CONFIG" ]; then
+            set -- "$@" --config "$SEMGREP_EXTRA_CONFIG"
+          fi
+          if [ "$SEMGREP_FAIL" = "true" ]; then
+            set -- "$@" --error
+          fi
+          if [ -n "$SEMGREP_BASELINE" ]; then
+            set -- "$@" --baseline-commit "$SEMGREP_BASELINE"
+          fi
+          # ERROR + WARNING only — INFO stays out so CI is not noisy.
+          semgrep scan --metrics=off --severity ERROR --severity WARNING "$@" .

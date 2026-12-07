@@ -1,0 +1,84 @@
+# Reusable Trivy container scan (Secure Coding Standard v1.2).
+#
+# OPT-IN: only call this after you build an image, and only with a
+# digest-pinned reference (name@sha256:<64 hex>). Floating tags
+# (:latest, :main, :v1) are rejected.
+#
+#   jobs:
+#     trivy:
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@<pin SHA>
+#       with:
+#         image-ref: ghcr.io/christex-foundation/example@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+name: Reusable Trivy
+
+on:
+  workflow_call:
+    inputs:
+      image-ref:
+        description: >-
+          Image to scan. Must be digest-pinned, e.g.
+          ghcr.io/org/app@sha256:deadbeef... (64 hex chars). Tags are not accepted.
+        required: true
+        type: string
+      severity:
+        description: Severities that fail the job.
+        required: false
+        type: string
+        default: HIGH,CRITICAL
+      ignore-unfixed:
+        description: Ignore vulnerabilities with no fix (cuts noise).
+        required: false
+        type: boolean
+        default: true
+      trivy-version:
+        description: Trivy CLI version. Must match the pinned trivy-action default unless you bump both on purpose.
+        required: false
+        type: string
+        default: v0.70.0
+      runs-on:
+        description: GitHub-hosted runner label.
+        required: false
+        type: string
+        default: ubuntu-24.04
+    secrets:
+      REGISTRY_USERNAME:
+        description: Optional username for a private registry. Placeholder only — set on the consuming repo.
+        required: false
+      REGISTRY_PASSWORD:
+        description: Optional password/token for a private registry. Placeholder only — set on the consuming repo.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    name: Trivy image
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Require digest-pinned image
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE_REF" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::image-ref must be digest-pinned (name@sha256:<64 hex>). Got: ${IMAGE_REF}"
+            echo "Floating tags such as :latest, :main, or :v1 are not accepted."
+            exit 1
+          fi
+
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          TRIVY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        with:
+          scan-type: image
+          image-ref: ${{ inputs.image-ref }}
+          severity: ${{ inputs.severity }}
+          ignore-unfixed: ${{ inputs.ignore-unfixed }}
+          vuln-type: os,library
+          format: table
+          exit-code: "1"
+          version: ${{ inputs.trivy-version }}
+          cache: true
