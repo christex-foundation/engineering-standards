@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     semgrep:
-#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@main
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-semgrep.yml@<pin SHA>
 name: Reusable Semgrep
 
 on:
@@ -46,8 +46,9 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     if: github.actor != 'dependabot[bot]'
     container:
-      # Released Semgrep CE image (not :latest). Bump on purpose via PR.
-      image: semgrep/semgrep:1.188.0
+      # Semgrep CE 1.188.0 multi-arch index digest (Docker Hub, 7 Dec 2026).
+      # Bump tag and digest together on purpose via PR.
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}

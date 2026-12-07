@@ -6,7 +6,7 @@
 #
 #   jobs:
 #     trivy:
-#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@main
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-trivy.yml@<pin SHA>
 #       with:
 #         image-ref: ghcr.io/christex-foundation/example@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 name: Reusable Trivy

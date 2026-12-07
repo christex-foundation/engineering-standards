@@ -1,29 +1,22 @@
 # Reusable Gitleaks secret scan (Secure Coding Standard v1.2).
 #
-# Official gitleaks-action. GitHub organization repos need a free license
-# from https://gitleaks.io stored as secret GITLEAKS_LICENSE (org or repo).
-# Do not commit the license value.
+# MIT-licensed Gitleaks CLI (not gitleaks-action). Installs a pinned GitHub
+# Release tarball and verifies sha256 against the map below. Job failure is
+# the signal — no PR comments, no license key, no third-party telemetry.
 #
 # Copy .gitleaks.toml from this repo so allowlists (fixtures, vendor, lockfiles)
-# apply. gitleaks-action auto-detects .gitleaks.toml / gitleaks.toml at repo root.
+# apply. The scan uses .gitleaks.toml or gitleaks.toml at the repo root if present.
 #
 #   jobs:
 #     gitleaks:
-#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@main
-#       secrets:
-#         GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+#       uses: christex-foundation/engineering-standards/.github/workflows/reusable-gitleaks.yml@<pin SHA>
 name: Reusable Gitleaks
 
 on:
   workflow_call:
     inputs:
-      enable-pr-comments:
-        description: Post a PR comment when a secret is found. Off by default (CI failure is the signal).
-        required: false
-        type: boolean
-        default: false
       gitleaks-version:
-        description: Gitleaks CLI version (no "v" prefix). Pinned; bump on purpose.
+        description: Gitleaks CLI version (no "v" prefix). Pinned; bump on purpose together with the checksum map.
         required: false
         type: string
         default: "8.30.1"
@@ -32,10 +25,6 @@ on:
         required: false
         type: string
         default: ubuntu-24.04
-    secrets:
-      GITLEAKS_LICENSE:
-        description: Free Gitleaks Action license for GitHub organization repositories (https://gitleaks.io).
-        required: false
 
 permissions:
   contents: read
@@ -51,11 +40,43 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      - name: Install Gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
-          GITLEAKS_ENABLE_COMMENTS: ${{ inputs.enable-pr-comments }}
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
           GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+        run: |
+          set -euo pipefail
+          # Checksum map must be bumped in the same PR as any gitleaks-version bump.
+          case "$(uname -m)" in
+            x86_64) arch=linux_x64 ;;
+            aarch64|arm64) arch=linux_arm64 ;;
+            *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
+          esac
+          case "${GITLEAKS_VERSION}-${arch}" in
+            8.30.1-linux_x64)
+              checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+              ;;
+            8.30.1-linux_arm64)
+              checksum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+              ;;
+            *)
+              echo "no pinned checksum for gitleaks ${GITLEAKS_VERSION} ${arch}" >&2
+              exit 1
+              ;;
+          esac
+          asset="gitleaks_${GITLEAKS_VERSION}_${arch}.tar.gz"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${asset}" -o "${asset}"
+          echo "${checksum}  ${asset}" | sha256sum -c
+          tar -xzf "${asset}" gitleaks
+          install -m 0755 gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run Gitleaks
+        run: |
+          set -euo pipefail
+          config_args=()
+          if [ -f .gitleaks.toml ]; then
+            config_args+=(--config .gitleaks.toml)
+          elif [ -f gitleaks.toml ]; then
+            config_args+=(--config gitleaks.toml)
+          fi
+          gitleaks detect --source . --redact --verbose --exit-code 1 "${config_args[@]}"
