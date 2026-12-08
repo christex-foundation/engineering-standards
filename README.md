@@ -34,7 +34,7 @@ or shipped artifacts. The CTO accepted that use.
 
 | Tool | When | Default posture |
 | --- | --- | --- |
-| **Semgrep** (SAST) | Every PR | Registry packs (JS/TS/React/Next.js/Node + secrets) **plus** the Christex rules in `semgrep.yml`. ERROR and WARNING only. Diff-aware vs the PR base. Consuming repos do not copy the rules. |
+| **Semgrep** (SAST) | Every PR **and** every push | Registry packs (JS/TS/React/Next.js/Node + secrets) **plus** the Christex rules in `semgrep.yml`. ERROR and WARNING only. PRs are diff-aware vs the PR base. Pushes use `--baseline-commit` (see Baselines below). Consuming repos do not copy the rules. |
 | **Gitleaks** (secrets) | Every PR **and** a local pre-commit hook | MIT CLI from GitHub Releases (checksum-pinned). Default rules minus noisy `generic-api-key`. Fixtures, vendor, lockfiles allowlisted. Job failure is the signal. |
 | **Dependency audit** | Every PR, when a Node or Python manifest exists | `pnpm audit --audit-level high`, or `npm audit --audit-level=high` for `package-lock.json`, or `yarn audit --level high` for `yarn.lock`. A bun lockfile without pnpm/npm lock emits a warning (does not run `bun audit`). `pip-audit` for Python, failing on high/critical only. Dependabot PRs are not a substitute. |
 | **New direct deps** | Every PR | Fails if `package.json` / `pyproject.toml` / `requirements*` / `Pipfile` add a new direct name without the `deps-approved` label. Version bumps of existing names pass. |
@@ -44,6 +44,22 @@ or shipped artifacts. The CTO accepted that use.
 | **Trivy** (containers) | **Only** on a built image pinned by **digest** (`@sha256:…`) | Opt-in. Rejects floating tags. Fails on HIGH/CRITICAL; ignores unfixed CVEs. |
 
 Vercel-only Next.js apps: Semgrep + Gitleaks + audit + new-deps + Dependabot. Leave Checkov, Trivy, and `migrations-path` off unless they apply.
+
+## Semgrep baselines, full scan, and the findings register
+
+Develop pushes were failing the gate on findings that already existed on the branch (FoW: on the order of 181). The CTO's decision: **fail only on new findings**. Do not suppress existing ones, do not loosen rules, and do not add ignores.
+
+**Pull requests** — unchanged. `semgrep scan --baseline-commit <PR base SHA>`. New findings vs the PR base fail the job and fail `ci`.
+
+**Pushes** (including `develop`) — `semgrep scan --baseline-commit` with `github.event.before`. If that SHA is all zeros (new branch) or unreachable (force-push, or missing from a shallow clone), fall back to `git merge-base HEAD origin/<default branch>`. If no base can be found, the job **fails closed** with a clear error; it never silently scans nothing and never silently skips the gate. The log line `Semgrep mode: gate. Baseline <sha> (source=…)` says which SHA was used. Optional `baseline_ref` input overrides the push baseline; it is validated (40-hex SHA or a safe ref name) and passed only via `env:` — never interpolated into `run:`.
+
+**Full tree, report-only** — on `schedule` events and on `release/*` refs. No `--error`; findings do not fail the job, so they do not turn `ci` red. JSON and SARIF upload as the `semgrep-full-scan` artifact, and the log prints a count by rule. Put the weekly `schedule:` cron on the **caller** (`examples/security.yml`); a reusable workflow cannot schedule itself. The caller must grant `actions: write` on the ruleset job so the artifact can upload. Pin the caller `uses:` to `@<pin SHA>` of this repo, never `@main`.
+
+**Findings register** — each product repo keeps a register of known findings (ticket, owner, expiry). Compare the weekly artifact's per-rule counts to that register. Treat a new rule ID or a rising count as work, not as a reason to mute CI.
+
+**`nosemgrep`** — only for a **confirmed false positive**, with a reason on the same line or the line above (`// nosemgrep: christex.scs.rule6.raw-json-unparsed # <why>`). Do not use it to grandfather real issues. Do not add path ignores here to make a repo green.
+
+**`ci` aggregator** — `if: always()`, needs the ruleset, fails unless every needed result is `success`. Report-only full scans exit 0, so they do not turn `ci` red. Push and PR gates still fail `ci` on new findings.
 
 ## What CI enforces (SCS v1.2)
 
@@ -127,6 +143,7 @@ brew install gitleaks      # or install from GitHub Releases
 | `run-checkov` / `run-trivy` | `false` | Opt-in |
 | `image-ref` | `""` | Required if `run-trivy` is true; must be digest-pinned |
 | `configs` / `extra-config` | JS/TS packs; extra file in the caller if present | Christex `semgrep.yml` is always loaded from this repo |
+| `baseline_ref` | `""` | Optional push-baseline override. 40-hex SHA or a safe git ref. Ignored on pull_request. |
 
 Standalone `reusable-semgrep.yml` / `reusable-gitleaks.yml` / `reusable-checkov.yml` / `reusable-trivy.yml` remain for a repo that needs a single scanner. New callers should use `reusable-ruleset.yml`.
 
@@ -138,7 +155,7 @@ The composite action for Rule 9, if a workflow wants it outside the ruleset:
     require-label: deps-approved
 ```
 
-Third-party **actions** are pinned to commit SHAs, not tags. Container images are pinned by digest:
+Third-party **actions** are pinned to commit SHAs, not tags (`actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` is v4.6.2). Container images are pinned by digest:
 
 - Semgrep CE `semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8` (multi-arch index, Docker Hub, 7 Dec 2026)
 - Checkov `ghcr.io/bridgecrewio/checkov:3.4.14@sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511` (multi-arch index, GHCR `docker-content-digest`, 7 Dec 2026)
@@ -151,9 +168,10 @@ Gitleaks pre-commit `rev` is `83d9cd684c87d95d656c1458ef04895a7f1cbd8e`, the com
 ```bash
 pip install 'semgrep==1.188.0'   # or use the CI image
 ./scripts/test-semgrep.sh
+./scripts/test-semgrep-baseline.sh
 ```
 
-SQL fixtures live under `tests/sql/` because `semgrep --test` applies every rule in a config to every sibling test file, and the JS parser errors on `.sql`.
+SQL fixtures live under `tests/sql/` because `semgrep --test` applies every rule in a config to every sibling test file, and the JS parser errors on `.sql`. The baseline script proves: a push with a new finding fails; a push with only old findings passes; all-zeros `before` falls back to merge-base; a full scan reports and does not fail.
 
 ## Files
 
@@ -171,7 +189,9 @@ semgrep.yml / semgrep.ts / semgrep.py    # Christex rules + JS/TS/Python fixture
 tests/sql/                               # Rule 7 fixtures
 scripts/check-new-deps.py
 scripts/check-definer-search-path.sh
+scripts/semgrep-scan.sh              # PR/push baseline + report-only full scan
 scripts/test-semgrep.sh
+scripts/test-semgrep-baseline.sh
 .gitleaks.toml
 .pre-commit-config.yaml
 ```

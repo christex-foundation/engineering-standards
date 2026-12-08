@@ -1,2 +1,4 @@
 # CI checkout of engineering-standards at job.workflow_sha (not source)
 .christex-standards/
+# Report-only Semgrep full-scan outputs
+.semgrep-out/
