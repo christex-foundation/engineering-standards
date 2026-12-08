@@ -24,6 +24,14 @@
 # app's Playwright (or equivalent) suite. The shared ruleset cannot run it; the
 # app's own test job must.
 #
+# Semgrep baselines: PRs stay diff-aware vs the PR base. Pushes use
+# github.event.before (then merge-base with origin/<default branch>). If the
+# resolved baseline is HEAD, the job fails closed. schedule and release/* are
+# a full-tree scan that reports but does not fail. upload-artifact uses the
+# runner token, so this caller only needs contents: read. The ci job stays
+# required: report-only scans do not turn it red; push/PR still fail it on
+# new findings.
+#
 # Secrets on the consuming repo (or org) — placeholders only, never commit values:
 #   STANDARDS_READ_TOKEN fine-grained PAT, contents:read on engineering-standards
 #                        only, while this repo is private. Drop when public.
@@ -36,7 +44,11 @@ name: Security
 on:
   pull_request:
   push:
-    branches: [main, master]
+    branches: [main, master, develop, "release/**"]
+  schedule:
+    # Weekly full-tree Semgrep (report-only). The reusable workflow cannot
+    # schedule itself; keep this cron on the caller.
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -51,6 +63,7 @@ jobs:
     uses: christex-foundation/engineering-standards/.github/workflows/reusable-ruleset.yml@<pin SHA>
     # with:
     #   require-label: deps-approved
+    #   baseline_ref: ""                   # optional push baseline override (40-hex or safe ref)
     #   migrations-path: prisma/migrations   # SQL files; skip if the repo has none
     #   # migrate-command: npx prisma migrate deploy
     #   # Trusted workflow input only — never interpolate the PR title or body.
@@ -62,6 +75,9 @@ jobs:
       # REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
       # REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
 
+  # Required check. Report-only full scans (schedule / release/*) exit success,
+  # so they do not turn this job red. Push and PR Semgrep still fail it on new
+  # findings.
   ci:
     name: ci
     if: always()

@@ -24,10 +24,18 @@ on:
         type: string
         default: ""
       fail-on-findings:
-        description: Fail Semgrep on ERROR or WARNING findings.
+        description: Fail Semgrep on ERROR or WARNING findings (ignored on report-only full scans).
         required: false
         type: boolean
         default: true
+      baseline_ref:
+        description: >-
+          Optional override for the push baseline (40-hex SHA or a safe git
+          ref). Ignored on pull_request. Validated in the scan script; passed
+          only via env.
+        required: false
+        type: string
+        default: ""
       working-directory:
         description: Subdirectory to scan (monorepos).
         required: false
@@ -130,38 +138,28 @@ jobs:
           token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Run Semgrep
+        id: scan
         env:
-          SEMGREP_METRICS: "off"
           SEMGREP_PACKS: ${{ inputs.configs }}
           SEMGREP_EXTRA_CONFIG: ${{ inputs.extra-config }}
           SEMGREP_FAIL: ${{ inputs.fail-on-findings }}
-          SEMGREP_BASELINE: ${{ github.event.pull_request.base.sha }}
           CHRISTEX_RULES: ${{ github.workspace }}/.christex-standards/semgrep.yml
-        run: |
-          set -eu
-          set --
-          for pack in $SEMGREP_PACKS; do
-            set -- "$@" --config "$pack"
-          done
-          if [ ! -f "$CHRISTEX_RULES" ]; then
-            echo "Christex semgrep.yml missing at $CHRISTEX_RULES" >&2
-            echo "The ruleset must load the pinned rules from engineering-standards." >&2
-            exit 1
-          fi
-          set -- "$@" --config "$CHRISTEX_RULES"
-          if [ -n "$SEMGREP_EXTRA_CONFIG" ] && [ -f "$SEMGREP_EXTRA_CONFIG" ]; then
-            set -- "$@" --config "$SEMGREP_EXTRA_CONFIG"
-          fi
-          if [ "$SEMGREP_FAIL" = "true" ]; then
-            set -- "$@" --error
-          fi
-          if [ -n "$SEMGREP_BASELINE" ]; then
-            set -- "$@" --baseline-commit "$SEMGREP_BASELINE"
-          fi
-          # --exclude in the command so consuming repos cannot miss .semgrepignore
-          # and then fail on this checkout's rule fixtures.
-          semgrep scan --metrics=off --severity ERROR --severity WARNING \
-            --exclude .christex-standards "$@" .
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASELINE_REF: ${{ inputs.baseline_ref }}
+        # POSIX sh (Semgrep image is Alpine). Inputs reach the script only via env.
+        run: sh "${GITHUB_WORKSPACE}/.christex-standards/scripts/semgrep-scan.sh"
+
+      - name: Upload full-scan findings
+        if: steps.scan.outputs.mode == 'full'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: semgrep-full-scan
+          path: |
+            ${{ github.workspace }}/.semgrep-out/semgrep.json
+            ${{ github.workspace }}/.semgrep-out/semgrep.sarif
+          if-no-files-found: error
 
   gitleaks:
     name: Gitleaks secrets
