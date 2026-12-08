@@ -51,9 +51,9 @@ Develop pushes were failing the gate on findings that already existed on the bra
 
 **Pull requests** — unchanged. `semgrep scan --baseline-commit <PR base SHA>`. New findings vs the PR base fail the job and fail `ci`.
 
-**Pushes** (including `develop`) — `semgrep scan --baseline-commit` with `github.event.before`. If that SHA is all zeros (new branch) or unreachable (force-push, or missing from a shallow clone), fall back to `git merge-base HEAD origin/<default branch>`. If no base can be found, the job **fails closed** with a clear error; it never silently scans nothing and never silently skips the gate. The log line `Semgrep mode: gate. Baseline <sha> (source=…)` says which SHA was used. Optional `baseline_ref` input overrides the push baseline; it is validated (40-hex SHA or a safe ref name) and passed only via `env:` — never interpolated into `run:`.
+**Pushes** (including `develop`) — `semgrep scan --baseline-commit` with `github.event.before`. If that SHA is all zeros (new branch) or unreachable (force-push, or missing from a shallow clone), fall back to `git merge-base HEAD origin/<default branch>`. If no base can be found, or the resolved baseline **equals HEAD** (force-push or `workflow_dispatch` on the default branch), the job **fails closed** with a clear error; it never silently scans nothing, never compares HEAD with itself, and never silently skips the gate. The log line `Semgrep mode: gate. Baseline <sha> (source=…)` says which SHA was used. Optional `baseline_ref` input overrides the push baseline; it is validated as a whole string (40-hex SHA or a safe ref name; newlines and control characters are rejected) and passed only via `env:` — never interpolated into `run:`.
 
-**Full tree, report-only** — on `schedule` events and on `release/*` refs. No `--error`; findings do not fail the job, so they do not turn `ci` red. JSON and SARIF upload as the `semgrep-full-scan` artifact, and the log prints a count by rule. Put the weekly `schedule:` cron on the **caller** (`examples/security.yml`); a reusable workflow cannot schedule itself. The caller must grant `actions: write` on the ruleset job so the artifact can upload. Pin the caller `uses:` to `@<pin SHA>` of this repo, never `@main`.
+**Full tree, report-only** — on `schedule` events and on `release/*` refs. No `--error`; findings do not fail the job, so they do not turn `ci` red. JSON and SARIF upload as the `semgrep-full-scan` artifact, and the log prints a count by rule. Put the weekly `schedule:` cron on the **caller** (`examples/security.yml`); a reusable workflow cannot schedule itself. `actions/upload-artifact` v4.6.2 uploads with `ACTIONS_RUNTIME_TOKEN`, so the caller does **not** grant `actions: write` — workflow-level `contents: read` is enough, and a called job that asked for more would break existing callers. Pin the caller `uses:` to `@<pin SHA>` of this repo, never `@main`.
 
 **Findings register** — each product repo keeps a register of known findings (ticket, owner, expiry). Compare the weekly artifact's per-rule counts to that register. Treat a new rule ID or a rising count as work, not as a reason to mute CI.
 
@@ -171,7 +171,7 @@ pip install 'semgrep==1.188.0'   # or use the CI image
 ./scripts/test-semgrep-baseline.sh
 ```
 
-SQL fixtures live under `tests/sql/` because `semgrep --test` applies every rule in a config to every sibling test file, and the JS parser errors on `.sql`. The baseline script proves: a push with a new finding fails; a push with only old findings passes; all-zeros `before` falls back to merge-base; a full scan reports and does not fail.
+SQL fixtures live under `tests/sql/` because `semgrep --test` applies every rule in a config to every sibling test file, and the JS parser errors on `.sql`. The baseline script proves: a push with a new finding fails; a push with only old findings passes; all-zeros `before` falls back to merge-base (unique finding on the new branch fails; no resolvable base fails closed); baseline equal to HEAD fails closed; a newline in `baseline_ref` is rejected; a full scan reports and does not fail.
 
 ## Files
 

@@ -2,7 +2,8 @@
 # Semgrep CI entrypoint (POSIX sh: the Semgrep image is Alpine).
 # Gate: PR uses the PR base SHA; push uses github.event.before, then
 # merge-base with origin/<default branch>. Full tree (report-only) on
-# schedule and release/* refs. Fail closed if a gate has no baseline.
+# schedule and release/* refs. Fail closed if a gate has no baseline,
+# or if the resolved baseline equals HEAD (empty self-comparison).
 #
 # Inputs via env only (never interpolate workflow expressions into run:):
 #   GITHUB_EVENT_NAME GITHUB_REF PUSH_BEFORE PR_BASE_SHA DEFAULT_BRANCH
@@ -26,10 +27,11 @@ output_file="${GITHUB_OUTPUT:-/dev/null}"
 baseline=""
 baseline_source=""
 
+# Exact checkout paths only. Git matches the full path, not a prefix, so
+# do not use '*'. Semgrep --baseline-commit worktrees are created by this
+# process and inherit its owner, so they do not need a catch-all.
 git config --global --add safe.directory "$workspace" 2>/dev/null || true
 git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
-# Semgrep --baseline-commit uses a worktree that may sit outside GITHUB_WORKSPACE.
-git config --global --add safe.directory '*' 2>/dev/null || true
 
 is_full_scan() {
   if [ "$event_name" = "schedule" ]; then
@@ -42,13 +44,19 @@ is_full_scan() {
 }
 
 # 40-hex SHA, or a git ref name with no metacharacters / path tricks.
+# Whole-string `case` (not line-by-line grep): a value with an embedded
+# newline, CR, or any other control character is rejected.
 is_safe_ref() {
   val=$1
   [ -n "$val" ] || return 1
-  echo "$val" | grep -Eq '^[0-9a-fA-F]{40}$' && return 0
-  echo "$val" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' || return 1
-  echo "$val" | grep -Eq '\.\.|//|^-|/$|\.lock$|@\{' && return 1
-  return 0
+  case "$val" in
+    *[!A-Za-z0-9._/-]*) return 1 ;;
+    -*|*/|*..*|*//*|*.lock|*@{*) return 1 ;;
+  esac
+  case "$val" in
+    [A-Za-z0-9]*) return 0 ;;
+  esac
+  return 1
 }
 
 commit_exists() {
@@ -179,7 +187,17 @@ else
   resolve_push_baseline
 fi
 
+head_sha=$(git rev-parse HEAD)
+
 if [ -n "$baseline" ]; then
+  baseline_sha=$(git rev-parse --verify "${baseline}^{commit}" 2>/dev/null || true)
+  if [ -z "$baseline_sha" ]; then
+    fail_closed "baseline is not a reachable commit"
+  fi
+  if [ "$baseline_sha" = "$head_sha" ]; then
+    fail_closed "resolved baseline ${baseline_sha} equals HEAD; refusing to compare HEAD with itself"
+  fi
+  baseline=$baseline_sha
   echo "Semgrep mode: gate. Baseline ${baseline} (source=${baseline_source})"
   set -- "$@" --baseline-commit "$baseline"
 else

@@ -25,11 +25,12 @@
 # app's own test job must.
 #
 # Semgrep baselines: PRs stay diff-aware vs the PR base. Pushes use
-# github.event.before (then merge-base with origin/<default branch>). schedule
-# and release/* are a full-tree scan that reports but does not fail. Grant
-# actions: write on the ruleset job so the weekly artifact can upload. The ci
-# job stays required: report-only scans do not turn it red; push/PR still fail
-# it on new findings.
+# github.event.before (then merge-base with origin/<default branch>). If the
+# resolved baseline is HEAD, the job fails closed. schedule and release/* are
+# a full-tree scan that reports but does not fail. upload-artifact uses the
+# runner token, so this caller only needs contents: read. The ci job stays
+# required: report-only scans do not turn it red; push/PR still fail it on
+# new findings.
 #
 # Secrets on the consuming repo (or org) — placeholders only, never commit values:
 #   STANDARDS_READ_TOKEN fine-grained PAT, contents:read on engineering-standards
@@ -59,9 +60,6 @@ concurrency:
 
 jobs:
   ruleset:
-    permissions:
-      contents: read
-      actions: write
     uses: christex-foundation/engineering-standards/.github/workflows/reusable-ruleset.yml@<pin SHA>
     # with:
     #   require-label: deps-approved

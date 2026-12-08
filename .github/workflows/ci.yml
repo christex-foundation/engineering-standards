@@ -70,9 +70,6 @@ jobs:
           sh ./scripts/test-semgrep-baseline.sh
 
   ruleset:
-    permissions:
-      contents: read
-      actions: write
     uses: ./.github/workflows/reusable-ruleset.yml
 
   ci:
