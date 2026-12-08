@@ -17,15 +17,6 @@ CI" rows, with one exception called out in the mapping below (Rule 3 header
 baseline e2e, which needs the app running). `semgrep.yml` holds the custom
 rules. Prove them with `./scripts/test-semgrep.sh` (`semgrep --test`).
 
-**Do not adopt this in application repos until this repository is public, or
-until `STANDARDS_READ_TOKEN` is set.** A consuming repo's `GITHUB_TOKEN` is
-scoped to the caller and cannot clone this private repo, so the second
-checkout of the Semgrep rules and scripts would fail. Making this repo
-**public** is the preferred end state and awaits David's decision. Until then,
-store a fine-grained PAT with `contents:read` on `engineering-standards` only
-as `STANDARDS_READ_TOKEN` on the consuming repo (placeholder in YAML; never
-commit a real token). Drop the secret once the repo is public.
-
 **Semgrep CE licence:** Semgrep Community Edition is **LGPL-2.1**. Christex
 uses it **only as a CI container image**, not vendored into product source
 or shipped artifacts. The CTO accepted that use.
@@ -85,10 +76,9 @@ Rows marked **Review only** stay review-only. This table is the "Enforced by CI"
 
 ## Adopt in a Christex repo
 
-1. **Allow other org repos to call these workflows** (this repo is private).
-   Post-merge (David): **Settings → Actions → General → Access** → *Accessible from repositories in the `christex-foundation` organization*. Preferred: make this repo **public** so `STANDARDS_READ_TOKEN` is unnecessary.
+1. **This repository is public.** Org (and other) repos can call the reusable workflows. Pin every `uses:` ref to `@<pin SHA>` (a commit from this repo), never `@main`.
 2. **Org settings (once, David):** **Settings → Code security and analysis** → enable **Dependabot alerts** and **Dependabot security updates** for all repositories.
-3. **Call the reusable workflow** only after the repo is public **or** `STANDARDS_READ_TOKEN` is set on the consuming repo. Add a thin caller that matches [`examples/security.yml`](examples/security.yml). Do **not** copy `reusable-*.yml`. Pin every `uses:` ref to `@<pin SHA>` (a commit from this repo), never `@main`. Require the job named exactly `ci` in branch protection. Pass `STANDARDS_READ_TOKEN` while this repo is private (placeholder in YAML).
+3. **Call the reusable workflow.** Add a thin caller that matches [`examples/security.yml`](examples/security.yml). Do **not** copy `reusable-*.yml`. Require the job named exactly `ci` in branch protection.
 4. **Copy config files** (keep them in sync when this repo changes):
    - `.gitleaks.toml`, `.semgrepignore`, `.pre-commit-config.yaml`
    - `.github/dependabot.yml` ← from [`.github/dependabot.yml`](.github/dependabot.yml) (drop the `npm` block if the repo has no `package.json`)
@@ -106,11 +96,12 @@ Rows marked **Review only** stay review-only. This table is the "Enforced by CI"
 
 | Secret | Required | Purpose |
 | --- | --- | --- |
-| `STANDARDS_READ_TOKEN` | While this repo is private | Fine-grained PAT, `contents:read` on `engineering-standards` only. Fallback is `GITHUB_TOKEN` (works only when caller and callee are the same repo). Drop when this repo is public. Placeholder in YAML; never commit a real token. |
 | `SEMGREP_APP_TOKEN` | No | Not used. Scans are Semgrep Community Edition (`semgrep scan`). |
 | `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` | Only with Trivy on a private registry | Registry auth. Use `${{ secrets.GITHUB_TOKEN }}` for GHCR if the job has `packages: read`. |
 
 Placeholders only in YAML. Real values live in GitHub secrets.
+
+`STANDARDS_READ_TOKEN` is **deprecated and ignored**. This repo is public, so the second checkout of the rules uses the caller's default `GITHUB_TOKEN`. The name stays on `workflow_call.secrets` (`required: false`) because GitHub rejects a named secret that the callee does not declare (`Invalid secret, NAME is not defined in the referenced workflow`). Existing callers that still pass it keep working; new callers should omit it.
 
 ### Local Gitleaks (pre-commit)
 

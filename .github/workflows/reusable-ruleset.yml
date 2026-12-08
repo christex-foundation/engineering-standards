@@ -88,10 +88,10 @@ on:
     secrets:
       STANDARDS_READ_TOKEN:
         description: >-
-          Fine-grained PAT with contents:read on engineering-standards only.
-          Needed while this repo is private: GITHUB_TOKEN is scoped to the
-          caller and cannot clone the callee. Empty falls back to GITHUB_TOKEN
-          (same-repo CI). Drop once this repo is public. Placeholder only.
+          Deprecated and ignored. This repository is public, so checkout uses
+          the default GITHUB_TOKEN. Still declared so callers that pass the
+          secret by name do not fail at startup (GitHub rejects undeclared
+          named secrets).
         required: false
       REGISTRY_USERNAME:
         description: Optional username for a private registry (Trivy). Placeholder only.
@@ -133,9 +133,6 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
-          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
-          # with contents:read on engineering-standards; drop when public.
-          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Run Semgrep
         id: scan
@@ -231,9 +228,6 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
-          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
-          # with contents:read on engineering-standards; drop when public.
-          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Detect manifests
         id: manifests
@@ -322,9 +316,6 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
-          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
-          # with contents:read on engineering-standards; drop when public.
-          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Gate new direct dependencies
         env:
@@ -367,9 +358,6 @@ jobs:
           # Must be under GITHUB_WORKSPACE; actions/checkout rejects runner.temp.
           path: .christex-standards
           persist-credentials: false
-          # Caller GITHUB_TOKEN cannot clone this private repo. Optional PAT
-          # with contents:read on engineering-standards; drop when public.
-          token: ${{ secrets.STANDARDS_READ_TOKEN || github.token }}
 
       - name: Install psql
         run: |
